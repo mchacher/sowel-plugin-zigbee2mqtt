@@ -79,6 +79,8 @@ class Zigbee2MqttPlugin implements IntegrationPlugin {
   private topics: TopicConfig[] = [];
   /** Records which network discovered each device — authoritative for order routing. */
   private registry: DiscoveryRegistry | null = null;
+  /** One parser per Zigbee2MQTT network, by base topic: orders go through it (spec 234). */
+  private readonly parsers = new Map<string, Zigbee2MqttParser>();
 
   constructor(deps: PluginDeps) {
     this.logger = deps.logger;
@@ -157,8 +159,9 @@ class Zigbee2MqttPlugin implements IntegrationPlugin {
         this.logger,
       );
       this.registry = registry;
+      this.parsers.clear();
       for (const topic of this.topics) {
-        new Zigbee2MqttParser({
+        const parser = new Zigbee2MqttParser({
           integrationId: INTEGRATION_ID,
           baseTopic: topic.baseTopic,
           devicePrefix: topic.devicePrefix,
@@ -167,7 +170,9 @@ class Zigbee2MqttPlugin implements IntegrationPlugin {
           registry,
           logger: this.logger,
           batteryRefreshHours,
-        }).start();
+        });
+        parser.start();
+        this.parsers.set(topic.baseTopic, parser);
       }
 
       // Best-effort snapshot for the log line below — the connector's
@@ -189,6 +194,7 @@ class Zigbee2MqttPlugin implements IntegrationPlugin {
       await this.mqttConnector.disconnect();
       this.mqttConnector = null;
       this.registry = null;
+      this.parsers.clear();
       this.status = "disconnected";
       this.eventBus.emit({ type: "system.integration.disconnected", integrationId: this.id });
       this.logger.info("Zigbee2MQTT stopped");
@@ -219,7 +225,12 @@ class Zigbee2MqttPlugin implements IntegrationPlugin {
       ? (value as Record<string, unknown>)
       : { [orderKey]: value };
 
-    this.mqttConnector.publish(topic, JSON.stringify(pilotPayloadToZ2m(payload)));
+    const wire = pilotPayloadToZ2m(payload);
+    // The network's parser keeps a scalar order for a battery device and sends
+    // it again when the device wakes (Sowel spec 234).
+    const parser = this.parsers.get(baseTopic);
+    if (parser) parser.sendOrder(deviceName, wire, !isCompositeValue);
+    else this.mqttConnector.publish(topic, JSON.stringify(wire));
   }
 
   /**

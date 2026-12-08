@@ -1,0 +1,134 @@
+/**
+ * Orders delivered to sleepy devices when they wake up (Sowel spec 234).
+ *
+ * A battery Zigbee end device listens only for a moment after it sent a
+ * message. An order published while it sleeps times out in Zigbee2MQTT and is
+ * lost: setting a Tuya PIR's sensitivity meant standing in front of it at the
+ * moment of the click. Zigbee2MQTT has no queue for these devices (herdsman
+ * queues only for devices with a poll-control check-in), so the plugin keeps
+ * the order and sends it again on the one moment it knows the device is awake:
+ * right after the device published a state message (same moment as the
+ * battery read on wake, issue #23).
+ *
+ * Delivery is confirmed by Zigbee2MQTT itself: after a successful set it
+ * publishes the new value in the device state. Until then the cached state
+ * repeats the old value, so a message carrying the pending value means done.
+ *
+ * Only scalar orders are kept (one value per device and key, the newest
+ * wins). Pending orders live in memory: a restart forgets them.
+ */
+
+interface Logger {
+  child(bindings: Record<string, unknown>): Logger;
+  info(obj: Record<string, unknown>, msg: string): void;
+  warn(obj: Record<string, unknown>, msg: string): void;
+}
+
+/** The slice of a `bridge/devices` entry this module reads. */
+export interface PowerSourceDevice {
+  friendly_name: string;
+  power_source?: string;
+}
+
+/**
+ * Minimum gap between two sends of one order. A wake-up often brings two or
+ * three messages within a second (occupancy, then Z2M's echo); one send is
+ * enough for that wake-up.
+ */
+export const RESEND_GAP_MS = 30_000;
+/** Sends before giving up on a device that never takes the order. */
+export const MAX_SENDS = 10;
+/** Age after which a pending order is dropped, sends or not. */
+export const MAX_AGE_MS = 7 * 24 * 3_600_000;
+
+interface Pending {
+  value: unknown;
+  firstAt: number;
+  lastSentAt: number;
+  sends: number;
+}
+
+export function isBatteryPowered(device: PowerSourceDevice): boolean {
+  return device.power_source?.toLowerCase() === "battery";
+}
+
+export class SleepyOrders {
+  /** Returns false when the order could not be published (MQTT down). */
+  private readonly publish: (friendlyName: string, payload: Record<string, unknown>) => boolean;
+  private readonly logger: Logger;
+  private readonly now: () => number;
+
+  private sleepy = new Set<string>();
+  /** Friendly name → order key → pending order. */
+  private readonly pending = new Map<string, Map<string, Pending>>();
+
+  constructor(
+    publish: (friendlyName: string, payload: Record<string, unknown>) => boolean,
+    logger: Logger,
+    now: () => number = Date.now,
+  ) {
+    this.publish = publish;
+    this.logger = logger.child({ module: "sleepy-orders" });
+    this.now = now;
+  }
+
+  /** Rebuild the battery set from a bridge/devices snapshot; forget devices gone. */
+  learn(devices: PowerSourceDevice[]): void {
+    this.sleepy = new Set(devices.filter(isBatteryPowered).map((d) => d.friendly_name));
+    for (const name of [...this.pending.keys()]) {
+      if (!this.sleepy.has(name)) this.pending.delete(name);
+    }
+  }
+
+  isSleepy(friendlyName: string): boolean {
+    return this.sleepy.has(friendlyName);
+  }
+
+  /**
+   * An order was just published to this device. Keep it when the device
+   * sleeps, so its next wake-ups carry it until Zigbee2MQTT reports the value.
+   */
+  keep(friendlyName: string, key: string, value: unknown): void {
+    if (!this.sleepy.has(friendlyName)) return;
+    const now = this.now();
+    const orders = this.pending.get(friendlyName) ?? new Map<string, Pending>();
+    orders.set(key, { value, firstAt: now, lastSentAt: now, sends: 1 });
+    this.pending.set(friendlyName, orders);
+    this.logger.info({ device: friendlyName, key, value } as Record<string, unknown>, "Order kept until the device wakes");
+  }
+
+  /** A state message from the device: it is awake. Confirm or send again. */
+  onState(friendlyName: string, state: Record<string, unknown>): void {
+    const orders = this.pending.get(friendlyName);
+    if (!orders) return;
+    const now = this.now();
+    for (const [key, order] of [...orders]) {
+      if (key in state && sameValue(state[key], order.value)) {
+        orders.delete(key);
+        this.logger.info({ device: friendlyName, key, value: order.value, sends: order.sends } as Record<string, unknown>, "Order delivered on wake");
+        continue;
+      }
+      if (order.sends >= MAX_SENDS || now - order.firstAt >= MAX_AGE_MS) {
+        orders.delete(key);
+        this.logger.warn({ device: friendlyName, key, value: order.value, sends: order.sends } as Record<string, unknown>, "Order not delivered, given up");
+        continue;
+      }
+      if (now - order.lastSentAt < RESEND_GAP_MS) continue;
+      if (!this.publish(friendlyName, { [key]: order.value })) continue;
+      order.lastSentAt = now;
+      order.sends += 1;
+    }
+    if (orders.size === 0) this.pending.delete(friendlyName);
+  }
+
+  /** For tests and logs: the pending value of one order, if any. */
+  pendingValue(friendlyName: string, key: string): unknown {
+    return this.pending.get(friendlyName)?.get(key)?.value;
+  }
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  // Z2M may echo an enum in another case than the order carried it.
+  return typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
+}

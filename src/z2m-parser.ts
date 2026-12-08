@@ -9,6 +9,7 @@ import { isPilotWireExpose, pilotModeToSowel, pilotPayloadToSowel } from "./pilo
 import { Pj1203aHandler, isPj1203a } from "./pj1203a.js";
 import { EnergyCounterNormaliser, ENERGY_KEY, ENERGY_TOTAL_KEY } from "./energy-counter.js";
 import { BatteryRefresher, BATTERY_READ_PAYLOAD, DEFAULT_REFRESH_HOURS, type PowerCfgDevice } from "./battery-refresh.js";
+import { SleepyOrders } from "./sleepy-orders.js";
 
 // ============================================================
 // Z2M types
@@ -177,6 +178,15 @@ function isRelayState(property: string, exposeType?: string): boolean {
   return exposeType === "binary" && RELAY_STATE_PROPERTY.test(property);
 }
 
+/**
+ * A motion sensor's detection sensitivity (Sowel spec 234): the enum
+ * `sensitivity` of a device that reports `occupancy`. On other devices (a
+ * vibration sensor, a smoke detector) the same name means something else.
+ */
+function isMotionSensitivity(property: string, allProperties: Set<string>, exposeType?: string): boolean {
+  return property === "sensitivity" && exposeType === "enum" && allProperties.has("occupancy");
+}
+
 export function inferCategory(
   property: string,
   allProperties: Set<string>,
@@ -193,6 +203,7 @@ export function inferCategory(
   }
   // Endpoint-suffixed relay channel (state_l1, state_left, ...).
   if (isRelayState(property, exposeType)) return "light_state";
+  if (isMotionSensitivity(property, allProperties, exposeType)) return "motion_sensitivity";
   return PROPERTY_TO_CATEGORY[property] ?? "generic";
 }
 
@@ -213,6 +224,7 @@ export function inferOrderCategory(
   }
   // Endpoint-suffixed relay command (state_l1, state_left, ...).
   if (isRelayState(property, exposeType)) return "light_toggle";
+  if (isMotionSensitivity(property, allProperties, exposeType)) return "set_motion_sensitivity";
   return PROPERTY_TO_ORDER_CATEGORY[property];
 }
 
@@ -298,6 +310,8 @@ export class Zigbee2MqttParser {
   private energyCounter: EnergyCounterNormaliser;
   /** Battery read sent when a device that never reports it wakes up (issue #23). */
   private batteryRefresh: BatteryRefresher;
+  /** Orders kept for battery devices and sent again when they wake (Sowel spec 234). */
+  private sleepyOrders: SleepyOrders;
   /** null until bridge/info is seen; availability messages are queued meanwhile. */
   private availabilityEnabled: boolean | null = null;
   private pendingAvailability: { deviceName: string; status: "online" | "offline" }[] = [];
@@ -330,6 +344,25 @@ export class Zigbee2MqttParser {
       (friendlyName) => this.mqttConnector.publish(`${this.baseTopic}/${friendlyName}/set`, BATTERY_READ_PAYLOAD),
       this.logger,
     );
+    this.sleepyOrders = new SleepyOrders(
+      (friendlyName, payload) => this.mqttConnector.publish(`${this.baseTopic}/${friendlyName}/set`, JSON.stringify(payload)),
+      this.logger,
+    );
+  }
+
+  /**
+   * Publish an order to a device of this network. A single scalar order to a
+   * battery device is also kept and sent again on its next wake-ups until
+   * Zigbee2MQTT reports the value (Sowel spec 234): sent now, the device is
+   * most likely asleep and the order lost.
+   */
+  sendOrder(deviceName: string, payload: Record<string, unknown>, keepForWake: boolean): void {
+    this.mqttConnector.publish(`${this.baseTopic}/${deviceName}/set`, JSON.stringify(payload));
+    const entries = Object.entries(payload);
+    if (!keepForWake || entries.length !== 1) return;
+    const [key, value] = entries[0];
+    if (value !== null && typeof value === "object") return;
+    this.sleepyOrders.keep(deviceName, key, value);
   }
 
   /**
@@ -450,9 +483,9 @@ export class Zigbee2MqttParser {
         const parsed = this.parseZ2MDevice(z2mDevice);
         if (parsed) this.deviceManager.upsertFromDiscovery(this.integrationId, "zigbee2mqtt", parsed);
       }
-      this.batteryRefresh.learn(
-        devices.filter((d) => d.type !== "Coordinator" && d.supported && !d.disabled),
-      );
+      const live = devices.filter((d) => d.type !== "Coordinator" && d.supported && !d.disabled);
+      this.batteryRefresh.learn(live);
+      this.sleepyOrders.learn(live);
       this.pj1203a.retainOnly(pj1203aNames);
       this.energyCounter.retainOnly(currentNames);
       this.knownSourceIds = currentNames;
@@ -482,9 +515,11 @@ export class Zigbee2MqttParser {
     if (!topic.startsWith(prefix)) return;
     const rest = topic.slice(prefix.length);
     if (rest.startsWith("bridge/") || rest.includes("/")) return;
+    let data: Record<string, unknown>;
     try {
-      const data = JSON.parse(payload.toString());
-      if (typeof data !== "object" || data === null) return;
+      const parsed: unknown = JSON.parse(payload.toString());
+      if (typeof parsed !== "object" || parsed === null) return;
+      data = parsed as Record<string, unknown>;
       if (this.pj1203a.isKnown(rest)) {
         this.pj1203a.handleState(rest, data as Record<string, unknown>);
         return;
@@ -496,6 +531,11 @@ export class Zigbee2MqttParser {
         pilotPayloadToSowel(this.energyCounter.normalise(sourceId, data as Record<string, unknown>)),
       );
     } catch { /* non-JSON ignored */ return; }
+    try {
+      this.sleepyOrders.onState(rest, data);
+    } catch (err) {
+      this.logger.error({ err, device: rest } as Record<string, unknown>, "Sleepy order delivery failed");
+    }
     try {
       this.batteryRefresh.onWake(rest);
     } catch (err) {

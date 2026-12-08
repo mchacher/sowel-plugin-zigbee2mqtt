@@ -73,6 +73,12 @@ worked because the default topic and the plugin id are both `zigbee2mqtt`. An in
 `base_topic` had its devices stored under that topic; on first start 2.4.0 migrates them to the
 `zigbee2mqtt` integration id, keeping their bindings. Installs on the default topic are unaffected.
 
+## Orders to battery devices (2.11.0+)
+
+A battery Zigbee device sleeps and listens only right after it sent a message, so an order published while it sleeps is lost. The plugin publishes the order at once, as before, and for a battery device (`power_source: Battery`) also keeps it: each later message from the device (it is awake) sends it again, at most every 30 s, until Zigbee2MQTT reports the new value. It gives up after 10 sends or 7 days, with a warning in the logs. Only single-value orders are kept, the newest per key; a restart forgets them. Mains devices are unchanged.
+
+A motion sensor's `sensitivity` (a device that also reports `occupancy`) is published as data category `motion_sensitivity` and order category `set_motion_sensitivity` (Sowel spec 234), so the `sensor` equipment binds it and its page offers Low / Medium / High.
+
 ## Battery reporting (2.5.0+)
 
 Two things feed Sowel's low-battery monitoring (core spec 143):
