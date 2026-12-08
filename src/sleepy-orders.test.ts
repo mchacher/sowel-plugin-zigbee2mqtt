@@ -1,12 +1,14 @@
 import { describe, it, expect, vi } from "vitest";
-import { SleepyOrders, MAX_AGE_MS, MAX_SENDS, RESEND_GAP_MS } from "./sleepy-orders.js";
+import { SleepyOrders, MAX_AGE_MS, MAX_SENDS, RESEND_GAP_MS, wakeSettingKeys } from "./sleepy-orders.js";
+import { BRIDGE_RESTART_GRACE_MS } from "./battery-refresh.js";
 import { Zigbee2MqttParser, inferCategory, inferOrderCategory } from "./z2m-parser.js";
 import { createPlugin } from "./index.js";
 
 const logger = { child: () => logger, info: vi.fn(), debug: () => {}, warn: vi.fn(), error: () => {} } as any;
 
-const PIR = { friendly_name: "Tuya_PIR_07", power_source: "Battery" };
-const PLUG = { friendly_name: "Plug", power_source: "Mains (single phase)" };
+const PIR = { friendly_name: "Tuya_PIR_07", power_source: "Battery", settingKeys: ["sensitivity", "keep_time"] };
+const BLIND = { friendly_name: "Blind", power_source: "Battery", settingKeys: [] };
+const PLUG = { friendly_name: "Plug", power_source: "Mains (single phase)", settingKeys: ["sensitivity"] };
 
 function make() {
   let now = 1_000_000;
@@ -17,7 +19,7 @@ function make() {
     logger,
     () => now,
   );
-  orders.learn([PIR, PLUG]);
+  orders.learn([PIR, PLUG, BLIND]);
   return {
     orders,
     sent,
@@ -92,6 +94,26 @@ describe("SleepyOrders (spec 234)", () => {
     expect(orders.pendingValue("Plug", "state")).toBeUndefined();
   });
 
+  it("keeps nothing for an actuator order on a battery device", () => {
+    const { orders } = make();
+    orders.keep("Blind", "state", "STOP");
+    orders.keep("Tuya_PIR_07", "state", "ON");
+    expect(orders.pendingValue("Blind", "state")).toBeUndefined();
+    expect(orders.pendingValue("Tuya_PIR_07", "state")).toBeUndefined();
+  });
+
+  it("confirms but does not send during the bridge restart grace", () => {
+    const { orders, sent, advance } = make();
+    orders.keep("Tuya_PIR_07", "sensitivity", "low");
+    advance(RESEND_GAP_MS);
+    orders.bridgeRestarted();
+    orders.onState("Tuya_PIR_07", { sensitivity: "medium" });
+    expect(sent).toEqual([]);
+    advance(BRIDGE_RESTART_GRACE_MS);
+    orders.onState("Tuya_PIR_07", { sensitivity: "medium" });
+    expect(sent).toHaveLength(1);
+  });
+
   it("forgets a device that left bridge/devices", () => {
     const { orders } = make();
     orders.keep("Tuya_PIR_07", "sensitivity", "low");
@@ -109,6 +131,13 @@ describe("SleepyOrders (spec 234)", () => {
     orders.onState("Tuya_PIR_07", { sensitivity: "medium" });
     expect(sent).toHaveLength(1);
     expect(orders.pendingValue("Tuya_PIR_07", "sensitivity")).toBe("low");
+  });
+});
+
+describe("wakeSettingKeys", () => {
+  it("lists a motion sensor's settings only", () => {
+    expect(wakeSettingKeys(new Set(["occupancy", "sensitivity", "keep_time", "battery"]))).toEqual(["sensitivity", "keep_time"]);
+    expect(wakeSettingKeys(new Set(["position", "state", "sensitivity"]))).toEqual([]);
   });
 });
 
@@ -148,7 +177,10 @@ describe("executeOrder on a battery device (spec 234)", () => {
     });
     parser.start();
     handlers.get("z2m/bridge/devices")!("z2m/bridge/devices", Buffer.from(JSON.stringify([
-      { ...PIR, ieee_address: "0x1", type: "EndDevice", supported: true, disabled: false, definition: { model: "IH012-RT01", vendor: "Tuya", description: "", exposes: [] } },
+      { ...PIR, ieee_address: "0x1", type: "EndDevice", supported: true, disabled: false, definition: { model: "IH012-RT01", vendor: "Tuya", description: "", exposes: [
+        { type: "binary", property: "occupancy", access: 1 },
+        { type: "enum", property: "sensitivity", access: 7, values: ["low", "medium", "high"] },
+      ] } },
     ])));
     const plugin: any = createPlugin({
       logger, eventBus: { emit() {} }, settingsManager: { get: () => undefined }, deviceManager: {}, pluginDir: "/tmp/plugin",

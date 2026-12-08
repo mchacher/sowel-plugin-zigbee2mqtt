@@ -14,9 +14,26 @@
  * publishes the new value in the device state. Until then the cached state
  * repeats the old value, so a message carrying the pending value means done.
  *
- * Only scalar orders are kept (one value per device and key, the newest
- * wins). Pending orders live in memory: a restart forgets them.
+ * Only settings are kept, never actuator orders: resending a blind's STOP or a
+ * valve's setpoint on a later wake-up would undo what happened since (a hand
+ * on the knob, a later order on another key). The allowlist starts with the
+ * motion sensors' `sensitivity` and `keep_time`. One value per device and key,
+ * the newest wins. Pending orders live in memory: a restart forgets them.
  */
+
+import { BRIDGE_RESTART_GRACE_MS } from "./battery-refresh.js";
+
+/**
+ * The settings kept for a device until it wakes, from its exposed properties.
+ * A motion sensor is a device that reports `occupancy`.
+ */
+export const MOTION_SETTING_KEYS: readonly string[] = ["sensitivity", "keep_time"];
+
+export function wakeSettingKeys(properties: Set<string>): string[] {
+  if (!properties.has("occupancy")) return [];
+  return MOTION_SETTING_KEYS.filter((key) => properties.has(key));
+}
+
 
 interface Logger {
   child(bindings: Record<string, unknown>): Logger;
@@ -28,6 +45,8 @@ interface Logger {
 export interface PowerSourceDevice {
   friendly_name: string;
   power_source?: string;
+  /** The settings that may be kept for this device (`wakeSettingKeys`). */
+  settingKeys?: readonly string[];
 }
 
 /**
@@ -58,7 +77,9 @@ export class SleepyOrders {
   private readonly logger: Logger;
   private readonly now: () => number;
 
-  private sleepy = new Set<string>();
+  /** Battery devices with settings worth keeping: friendly name → keys. */
+  private sleepy = new Map<string, Set<string>>();
+  private quietUntil = -Infinity;
   /** Friendly name → order key → pending order. */
   private readonly pending = new Map<string, Map<string, Pending>>();
 
@@ -74,14 +95,22 @@ export class SleepyOrders {
 
   /** Rebuild the battery set from a bridge/devices snapshot; forget devices gone. */
   learn(devices: PowerSourceDevice[]): void {
-    this.sleepy = new Set(devices.filter(isBatteryPowered).map((d) => d.friendly_name));
+    this.sleepy = new Map(
+      devices
+        .filter((d) => isBatteryPowered(d) && (d.settingKeys?.length ?? 0) > 0)
+        .map((d) => [d.friendly_name, new Set(d.settingKeys)]),
+    );
     for (const name of [...this.pending.keys()]) {
       if (!this.sleepy.has(name)) this.pending.delete(name);
     }
   }
 
-  isSleepy(friendlyName: string): boolean {
-    return this.sleepy.has(friendlyName);
+  /**
+   * The bridge came back online: Z2M replays its cached states, which do not
+   * mean the devices are awake. Confirm on them, but do not spend a send.
+   */
+  bridgeRestarted(): void {
+    this.quietUntil = this.now() + BRIDGE_RESTART_GRACE_MS;
   }
 
   /**
@@ -89,7 +118,7 @@ export class SleepyOrders {
    * sleeps, so its next wake-ups carry it until Zigbee2MQTT reports the value.
    */
   keep(friendlyName: string, key: string, value: unknown): void {
-    if (!this.sleepy.has(friendlyName)) return;
+    if (!this.sleepy.get(friendlyName)?.has(key)) return;
     const now = this.now();
     const orders = this.pending.get(friendlyName) ?? new Map<string, Pending>();
     orders.set(key, { value, firstAt: now, lastSentAt: now, sends: 1 });
@@ -113,7 +142,7 @@ export class SleepyOrders {
         this.logger.warn({ device: friendlyName, key, value: order.value, sends: order.sends } as Record<string, unknown>, "Order not delivered, given up");
         continue;
       }
-      if (now - order.lastSentAt < RESEND_GAP_MS) continue;
+      if (now < this.quietUntil || now - order.lastSentAt < RESEND_GAP_MS) continue;
       if (!this.publish(friendlyName, { [key]: order.value })) continue;
       order.lastSentAt = now;
       order.sends += 1;

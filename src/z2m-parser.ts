@@ -9,7 +9,7 @@ import { isPilotWireExpose, pilotModeToSowel, pilotPayloadToSowel } from "./pilo
 import { Pj1203aHandler, isPj1203a } from "./pj1203a.js";
 import { EnergyCounterNormaliser, ENERGY_KEY, ENERGY_TOTAL_KEY } from "./energy-counter.js";
 import { BatteryRefresher, BATTERY_READ_PAYLOAD, DEFAULT_REFRESH_HOURS, type PowerCfgDevice } from "./battery-refresh.js";
-import { SleepyOrders } from "./sleepy-orders.js";
+import { SleepyOrders, wakeSettingKeys } from "./sleepy-orders.js";
 
 // ============================================================
 // Z2M types
@@ -351,8 +351,8 @@ export class Zigbee2MqttParser {
   }
 
   /**
-   * Publish an order to a device of this network. A single scalar order to a
-   * battery device is also kept and sent again on its next wake-ups until
+   * Publish an order to a device of this network. A single scalar setting of a
+   * battery device (`wakeSettingKeys`) is also kept and sent again on its next wake-ups until
    * Zigbee2MQTT reports the value (Sowel spec 234): sent now, the device is
    * most likely asleep and the order lost.
    */
@@ -416,6 +416,7 @@ export class Zigbee2MqttParser {
       if (!first) {
         this.logger.info({}, "Zigbee2MQTT bridge back online");
         this.batteryRefresh.bridgeRestarted();
+        this.sleepyOrders.bridgeRestarted();
       }
       return;
     }
@@ -485,7 +486,11 @@ export class Zigbee2MqttParser {
       }
       const live = devices.filter((d) => d.type !== "Coordinator" && d.supported && !d.disabled);
       this.batteryRefresh.learn(live);
-      this.sleepyOrders.learn(live);
+      this.sleepyOrders.learn(live.map((d) => ({
+        friendly_name: d.friendly_name,
+        power_source: d.power_source,
+        settingKeys: wakeSettingKeys(collectProperties(d.definition?.exposes ?? [])),
+      })));
       this.pj1203a.retainOnly(pj1203aNames);
       this.energyCounter.retainOnly(currentNames);
       this.knownSourceIds = currentNames;
