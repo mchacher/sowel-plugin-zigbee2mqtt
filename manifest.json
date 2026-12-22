@@ -2,7 +2,7 @@
   "id": "zigbee2mqtt",
   "type": "integration",
   "name": "Zigbee2MQTT",
-  "version": "2.11.0",
+  "version": "2.12.0",
   "description": "Zigbee devices via Zigbee2MQTT MQTT bridge (multi-coordinator)",
   "icon": "Radio",
   "repo": "mchacher/sowel-plugin-zigbee2mqtt",
@@ -52,5 +52,22 @@
       "defaultValue": "24"
     }
   ],
-  "apiVersion": 2
+  "apiVersion": 2,
+  "requires": [
+    {
+      "capability": "mqtt-broker",
+      "settings": {
+        "url": "mqtt_url",
+        "username": "mqtt_username",
+        "password": "mqtt_password"
+      }
+    },
+    {
+      "capability": "zigbee2mqtt",
+      "settings": {
+        "base_topic": "base_topic"
+      },
+      "combine": "comma-list"
+    }
+  ]
 }
