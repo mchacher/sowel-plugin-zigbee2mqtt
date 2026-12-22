@@ -262,6 +262,7 @@ interface DeviceManager {
   upsertFromDiscovery(integrationId: string, source: string, discovered: DiscoveredDevice): void;
   updateDeviceData(integrationId: string, sourceDeviceId: string, payload: Record<string, unknown>): void;
   updateDeviceStatus(integrationId: string, sourceDeviceId: string, status: string): void;
+  getAll(): { integrationId: string; sourceDeviceId: string; status: string }[];
   /** Available since Sowel v1.5.1 — used by the PJ-1203A handler for baselines. */
   getDeviceDataValue?(integrationId: string, sourceDeviceId: string, key: string): string | number | boolean | null;
   logSummary(): void;
@@ -319,6 +320,8 @@ export class Zigbee2MqttParser {
   private knownSourceIds = new Set<string>();
   /** null until bridge/state is seen. */
   private bridgeOnline: boolean | null = null;
+  /** Source ids to put back online when the bridge returns (sowel#1452). */
+  private onlineBeforeOutage = new Set<string>();
 
   constructor(options: ParserOptions) {
     this.integrationId = options.integrationId;
@@ -409,12 +412,8 @@ export class Zigbee2MqttParser {
     this.bridgeOnline = online;
 
     if (online) {
-      // Deliberately no mass "online" here: Z2M republishes its cached states
-      // on startup (and its availability topics when the feature is on), so
-      // devices come back as their own messages arrive. Declaring them up
-      // before hearing from them would restore the very lie this fixes.
       if (!first) {
-        this.logger.info({}, "Zigbee2MQTT bridge back online");
+        this.restoreAfterOutage();
         this.batteryRefresh.bridgeRestarted();
         this.sleepyOrders.bridgeRestarted();
       }
@@ -423,8 +422,35 @@ export class Zigbee2MqttParser {
     this.markAllOffline();
   }
 
-  /** Mirror a down bridge onto every device it owns. */
+  /**
+   * Undo `markAllOffline()`, and nothing more (sowel#1452).
+   *
+   * "offline" is also what the broker says when the broker itself restarts: it
+   * delivers Z2M's last will while Z2M keeps running. Z2M then only publishes
+   * `bridge/state` again. It sends its cached device states when it starts, not
+   * when it reconnects, so waiting for them left quiet devices (shutters,
+   * buttons) offline for hours. A device that was not online before the outage
+   * is left alone: the bridge coming back says nothing new about it.
+   */
+  private restoreAfterOutage(): void {
+    const restored = [...this.onlineBeforeOutage].filter((id) => this.knownSourceIds.has(id));
+    this.onlineBeforeOutage.clear();
+    this.logger.info({ devices: restored.length }, "Zigbee2MQTT bridge back online — restoring its devices");
+    for (const sourceDeviceId of restored) {
+      this.deviceManager.updateDeviceStatus(this.integrationId, sourceDeviceId, "online");
+    }
+  }
+
+  /**
+   * Mirror a down bridge onto every device it owns, remembering which ones were
+   * online. That is read from Sowel, not tracked here: after a plugin restart
+   * this parser has heard from almost no device yet.
+   */
   private markAllOffline(): void {
+    for (const device of this.deviceManager.getAll()) {
+      if (device.integrationId !== this.integrationId || device.status !== "online") continue;
+      if (this.knownSourceIds.has(device.sourceDeviceId)) this.onlineBeforeOutage.add(device.sourceDeviceId);
+    }
     this.logger.warn(
       { devices: this.knownSourceIds.size },
       "Zigbee2MQTT bridge offline — marking its devices offline",
@@ -574,11 +600,21 @@ export class Zigbee2MqttParser {
   }
 
   private applyAvailability(deviceName: string, status: "online" | "offline"): void {
-    if (this.pj1203a.isKnown(deviceName)) {
-      this.pj1203a.handleAvailability(deviceName, status);
-      return;
+    const sourceIds = this.pj1203a.isKnown(deviceName)
+      ? this.pj1203a.sourceIds(deviceName)
+      : [this.sourceId(deviceName)];
+    for (const sourceDeviceId of sourceIds) {
+      if (this.bridgeOnline === false) {
+        // A retained topic read while the bridge is down is Z2M's last word on
+        // the device: it decides what to restore, but nothing is reachable now.
+        if (status === "online") {
+          this.onlineBeforeOutage.add(sourceDeviceId);
+          continue;
+        }
+        this.onlineBeforeOutage.delete(sourceDeviceId);
+      }
+      this.deviceManager.updateDeviceStatus(this.integrationId, sourceDeviceId, status);
     }
-    this.deviceManager.updateDeviceStatus(this.integrationId, this.sourceId(deviceName), status);
   }
 
   private parseZ2MDevice(z2mDevice: Z2MDevice): DiscoveredDevice | null {

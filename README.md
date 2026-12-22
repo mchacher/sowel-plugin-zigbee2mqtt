@@ -56,6 +56,13 @@ from it, so any change orphans the affected devices and drops their equipment bi
 Stale-device cleanup runs on the union of all networks and only once each of them has published its
 `bridge/devices`. A network whose Z2M instance is down therefore never gets its devices purged.
 
+When `bridge/state` says a Z2M instance is down, its devices are marked offline. When it comes back,
+the ones that were online before are put back online at once; the others wait for their own message.
+A broker restart goes through the same path, because the broker then delivers Z2M's last will while
+Z2M keeps running. If Sowel itself restarts during the outage and Z2M's availability feature is off,
+it no longer knows which devices were online: they come back with their next message, or when Z2M
+restarts.
+
 Orders are routed back to the instance that discovered the device, as recorded from each network's
 `bridge/devices` (retained, so received right after connect). Until a network has reported, orders
 fall back to prefix-based routing — which is why an unprefixed id belongs to the primary by default.
