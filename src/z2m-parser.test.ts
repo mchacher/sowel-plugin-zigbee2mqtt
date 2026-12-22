@@ -368,6 +368,37 @@ describe("bridge/state", () => {
     expect(statusUpdates).toEqual([]);
   });
 
+  it("applies a meter's availability to both of its channels, bridge up or down", () => {
+    const { send, statusUpdates } = makeParser({
+      "meter - ch A": "online",
+      "meter - ch B": "online",
+    });
+    const meter = {
+      ...relayDevice("meter"),
+      definition: { model: "PJ-1203A", vendor: "Tuya", exposes: [] },
+    };
+    const both = (status: string) => [
+      { name: "meter - ch A", status },
+      { name: "meter - ch B", status },
+    ];
+    send("z2m/bridge/info", { config: { availability: { enabled: true } } });
+    send("z2m/bridge/devices", [meter]);
+    send("z2m/meter/availability", { state: "online" });
+    expect(statusUpdates).toEqual(both("online"));
+
+    send("z2m/bridge/state", { state: "offline" });
+    send("z2m/meter/availability", { state: "offline" });
+    statusUpdates.length = 0;
+    send("z2m/bridge/state", { state: "online" });
+    expect(statusUpdates).toEqual([]);
+
+    send("z2m/bridge/state", { state: "offline" });
+    send("z2m/meter/availability", { state: "online" });
+    statusUpdates.length = 0;
+    send("z2m/bridge/state", { state: "online" });
+    expect(statusUpdates).toEqual(both("online"));
+  });
+
   it("applies a bridge already down to devices discovered afterwards", () => {
     // Both topics are retained, so bridge/state can land first on resubscribe.
     const { send, statusUpdates } = makeParser();

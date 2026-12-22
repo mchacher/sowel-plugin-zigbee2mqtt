@@ -423,14 +423,15 @@ export class Zigbee2MqttParser {
   }
 
   /**
-   * Undo `markAllOffline()`, and nothing more (sowel#1452).
+   * Undo `markAllOffline()` (sowel#1452).
    *
    * "offline" is also what the broker says when the broker itself restarts: it
    * delivers Z2M's last will while Z2M keeps running. Z2M then only publishes
    * `bridge/state` again. It sends its cached device states when it starts, not
    * when it reconnects, so waiting for them left quiet devices (shutters,
    * buttons) offline for hours. A device that was not online before the outage
-   * is left alone: the bridge coming back says nothing new about it.
+   * is left alone, unless its availability topic said otherwise meanwhile: the
+   * bridge coming back says nothing new about it.
    */
   private restoreAfterOutage(): void {
     const restored = [...this.onlineBeforeOutage].filter((id) => this.knownSourceIds.has(id));
