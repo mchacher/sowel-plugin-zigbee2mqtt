@@ -58,13 +58,16 @@ describe("pairing (Sowel spec 243)", () => {
 
   it("gives the reason of a refusal, and says when nobody answers", async () => {
     await expect(network("z", "refused").pairing.open(60)).rejects.toThrow("Coordinator is busy");
-    const { pairing } = network("z", "nothing");
+    const { pairing, sent } = network("z", "nothing");
     const asked = pairing.open(60);
     asked.catch(() => {});
     expect(pairing.state()).toMatchObject({ open: true, secondsLeft: 60 });
     await vi.advanceTimersByTimeAsync(8_000);
     await expect(asked).rejects.toThrow("did not answer on z");
     expect(pairing.state().open).toBe(false);
+    // The coordinator may still act on it: closing the panel closes the network.
+    void pairing.close().catch(() => {});
+    expect(sent[1]).toMatchObject({ value: false, time: 0 });
   });
 
   it("says that the broker is not there", async () => {

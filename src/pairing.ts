@@ -42,6 +42,8 @@ export class NetworkPairing {
   private joining = new Map<string, number>();
   private waiting = new Map<string, { resolve: () => void; reject: (err: Error) => void }>();
   private requests = 0;
+  /** A request to open got no answer: a busy coordinator may still act on it. */
+  private unsure = false;
 
   constructor(
     private readonly baseTopic: string,
@@ -66,8 +68,9 @@ export class NetworkPairing {
   async close(): Promise<void> {
     // The panel may close before the answer came: what it opened is closed all the same.
     if (this.opening) await this.opening.done.then(() => Promise.resolve(), () => {});
-    if (!this.isOpen()) return;
+    if (!this.isOpen() && !this.unsure) return;
     await this.request(0);
+    this.unsure = false;
     this.until = null;
     this.joining.clear();
     this.logger.info({ baseTopic: this.baseTopic }, "Pairing closed");
@@ -138,10 +141,10 @@ export class NetworkPairing {
   private request(time: number): Promise<void> {
     const transaction = `sowel-pairing-${++this.requests}`;
     return new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(new Error(`Zigbee2MQTT did not answer on ${this.baseTopic}`)),
-        ANSWER_MS,
-      );
+      const timer = setTimeout(() => {
+        if (time > 0) this.unsure = true;
+        reject(new Error(`Zigbee2MQTT did not answer on ${this.baseTopic}`));
+      }, ANSWER_MS);
       const settle = <T extends unknown[]>(then: (...args: T) => void) => (...args: T) => {
         clearTimeout(timer);
         this.waiting.delete(transaction);
