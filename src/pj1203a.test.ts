@@ -20,7 +20,6 @@ interface Upsert {
 class FakeDeviceManager {
   upserts: Upsert[] = [];
   updates: { sid: string; payload: Record<string, unknown> }[] = [];
-  statuses: { sid: string; status: string }[] = [];
   persisted = new Map<string, number>();
 
   upsertFromDiscovery(_id: string, _source: string, discovered: unknown): void {
@@ -28,9 +27,6 @@ class FakeDeviceManager {
   }
   updateDeviceData(_id: string, sid: string, payload: Record<string, unknown>): void {
     this.updates.push({ sid, payload });
-  }
-  updateDeviceStatus(_id: string, sid: string, status: string): void {
-    this.statuses.push({ sid, status });
   }
   getDeviceDataValue(_id: string, sid: string, key: string): number | null {
     return this.persisted.get(`${sid}/${key}`) ?? null;
@@ -276,22 +272,17 @@ describe("Pj1203aHandler", () => {
     expect(lastPayload(dm, sidA).energy).toBe(100);
   });
 
-  it("mirrors availability onto both channels", () => {
+  it("names both channels, for the availability they share", () => {
     handler.discover(DEVICE);
-    handler.handleAvailability("compteur", "offline");
 
-    expect(dm.statuses).toEqual([
-      { sid: sidA, status: "offline" },
-      { sid: sidB, status: "offline" },
-    ]);
+    expect(handler.sourceIds("compteur")).toEqual([sidA, sidB]);
   });
 
-  it("ignores state and availability for a friendly name it never discovered", () => {
+  it("ignores a friendly name it never discovered", () => {
     handler.handleState("inconnu", state());
-    handler.handleAvailability("inconnu", "online");
 
     expect(dm.updates).toHaveLength(0);
-    expect(dm.statuses).toHaveLength(0);
+    expect(handler.sourceIds("inconnu")).toEqual([]);
   });
 
   it("forgets meters removed from the Zigbee network", () => {

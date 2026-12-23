@@ -35,6 +35,7 @@ interface DeviceManager {
   updateDeviceData(integrationId: string, sourceDeviceId: string, payload: Record<string, unknown>): void;
   updateDeviceStatus(integrationId: string, sourceDeviceId: string, status: string): void;
   removeStaleDevices(integrationId: string, activeIds: Set<string>): void;
+  getAll(): { integrationId: string; sourceDeviceId: string; status: string }[];
   /** Available since Sowel v1.4 — used to reclaim devices stored under a legacy integration id. */
   migrateIntegrationId?(oldIntegrationId: string, newIntegrationId: string): number;
   logSummary(): void;

@@ -355,6 +355,7 @@ describe("parser wiring (issue #23)", () => {
       upsertFromDiscovery: () => {},
       updateDeviceData: () => {},
       updateDeviceStatus: () => {},
+      getAll: () => [],
       removeStaleDevices: () => {},
       logSummary: () => {},
     };

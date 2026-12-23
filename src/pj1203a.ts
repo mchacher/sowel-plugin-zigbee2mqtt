@@ -66,7 +66,6 @@ interface DeviceManager {
     sourceDeviceId: string,
     payload: Record<string, unknown>,
   ): void;
-  updateDeviceStatus(integrationId: string, sourceDeviceId: string, status: string): void;
   /** Available since Sowel v1.5.1 — used to rehydrate counter baselines. */
   getDeviceDataValue?(
     integrationId: string,
@@ -279,13 +278,9 @@ export class Pj1203aHandler {
     }
   }
 
-  /** Mirror the device's availability onto both channel devices. */
-  handleAvailability(friendlyName: string, status: string): void {
-    const meter = this.known.get(friendlyName);
-    if (!meter) return;
-    for (const sid of Object.values(meter.channelIds)) {
-      this.deviceManager.updateDeviceStatus(this.integrationId, sid, status);
-    }
+  /** Source ids of both channel devices: the meter's availability is theirs. */
+  sourceIds(friendlyName: string): string[] {
+    return Object.values(this.known.get(friendlyName)?.channelIds ?? {});
   }
 
   // ── Internals ────────────────────────────────────────────────────────────
