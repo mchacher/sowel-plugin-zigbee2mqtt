@@ -337,6 +337,21 @@ describe("bridge/state", () => {
     expect(statusUpdates).toEqual([{ name: "lamp", status: "online" }]);
   });
 
+  it("does not take a value the broker retained for a sign of life", () => {
+    const { send, statusUpdates } = makeParser({ relay: "offline", lamp: "offline" });
+    send("z2m/bridge/devices", devices);
+    send("z2m/bridge/state", { state: "offline" });
+    statusUpdates.length = 0;
+
+    send("z2m/relay", { state: "ON" });
+    expect(statusUpdates.at(-1)).toEqual({ name: "relay", status: "offline" });
+
+    send("z2m/bridge/state", { state: "online" });
+    statusUpdates.length = 0;
+    send("z2m/relay", { state: "ON" });
+    expect(statusUpdates).toEqual([]);
+  });
+
   it("lets availability read during the outage decide what to restore", () => {
     // Sowel restarted while the bridge is down: it holds everything offline.
     const { send, statusUpdates } = makeParser({ relay: "offline", lamp: "online" });

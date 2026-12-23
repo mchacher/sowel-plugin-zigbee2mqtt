@@ -562,6 +562,7 @@ export class Zigbee2MqttParser {
       data = parsed as Record<string, unknown>;
       if (this.pj1203a.isKnown(rest)) {
         this.pj1203a.handleState(rest, data as Record<string, unknown>);
+        for (const id of this.pj1203a.sourceIds(rest)) this.stayOffline(id);
         return;
       }
       const sourceId = this.sourceId(rest);
@@ -570,6 +571,7 @@ export class Zigbee2MqttParser {
         sourceId,
         pilotPayloadToSowel(this.energyCounter.normalise(sourceId, data as Record<string, unknown>)),
       );
+      this.stayOffline(sourceId);
     } catch { /* non-JSON ignored */ return; }
     try {
       this.sleepyOrders.onState(rest, data);
@@ -581,6 +583,15 @@ export class Zigbee2MqttParser {
     } catch (err) {
       this.logger.error({ err, device: rest } as Record<string, unknown>, "Battery refresh failed");
     }
+  }
+
+  /**
+   * A value read while the bridge is down was retained by the broker (Z2M's
+   * `retain` option). Sowel takes any value as a sign of life: nothing is alive.
+   */
+  private stayOffline(sourceDeviceId: string): void {
+    if (this.bridgeOnline !== false) return;
+    this.deviceManager.updateDeviceStatus(this.integrationId, sourceDeviceId, "offline");
   }
 
   private handleDeviceAvailability(topic: string, payload: Buffer): void {
