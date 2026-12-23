@@ -202,7 +202,8 @@ function makeParser(stored: Record<string, string> = {}) {
   parser.start();
   // Bridge topics are subscribed under their exact name, devices under a wildcard.
   const send = (topic: string, payload: unknown) =>
-    (handlers.get(topic) ?? handlers.get("z2m/+/availability")!)(
+    (handlers.get(topic) ??
+      handlers.get(topic.split("/").length === 2 ? "z2m/+" : "z2m/+/availability")!)(
       topic,
       Buffer.from(typeof payload === "string" ? payload : JSON.stringify(payload)),
     );
