@@ -9,6 +9,7 @@
 import { MqttConnector } from "./mqtt-connector.js";
 import { DEFAULT_MQTT_URL } from "./mqtt-status-detail.js";
 import { Zigbee2MqttParser } from "./z2m-parser.js";
+import { pairingOf, type PairingControl } from "./pairing.js";
 import { DiscoveryRegistry } from "./discovery-registry.js";
 import { parseBaseTopics, resolveDevice, type TopicConfig } from "./base-topics.js";
 import { pilotPayloadToZ2m } from "./pilot-wire.js";
@@ -53,6 +54,7 @@ interface IntegrationPlugin {
   getStatus(): IntegrationStatus; isConfigured(): boolean; getSettingsSchema(): IntegrationSettingDef[];
   start(options?: { pollOffset?: number }): Promise<void>; stop(): Promise<void>;
   executeOrder(device: Device, orderKeyOrDispatchConfig: string | Record<string, unknown>, value: unknown): Promise<void>;
+  readonly pairing?: PairingControl;
   refresh?(): Promise<void>; getStatusDetail?(): string | null; getPollingInfo?(): { lastPollAt: string; intervalMs: number } | null;
 }
 
@@ -82,6 +84,10 @@ class Zigbee2MqttPlugin implements IntegrationPlugin {
   private registry: DiscoveryRegistry | null = null;
   /** One parser per Zigbee2MQTT network, by base topic: orders go through it (spec 234). */
   private readonly parsers = new Map<string, Zigbee2MqttParser>();
+  /** Sowel's "Add a device" (Sowel spec 243). */
+  readonly pairing = pairingOf(
+    () => new Map([...this.parsers].map(([topic, parser]) => [topic, parser.pairing])),
+  );
 
   constructor(deps: PluginDeps) {
     this.logger = deps.logger;

@@ -86,6 +86,17 @@ A battery Zigbee device sleeps and listens only right after it sent a message, s
 
 A motion sensor's `sensitivity` (a device that also reports `occupancy`) is published as data category `motion_sensitivity` and order category `set_motion_sensitivity` (Sowel spec 234), so the `sensor` equipment binds it and its page offers Low / Medium / High.
 
+## Adding a device from Sowel (2.13.0+)
+
+Sowel's "Add a device" panel lets new devices join without opening Zigbee2MQTT's own page. The plugin
+publishes `<base_topic>/bridge/request/permit_join` and waits for the answer of Zigbee2MQTT, so a refusal
+or a bridge that is down is told. It follows `bridge/info` (opened or closed from elsewhere) and
+`bridge/event` (a device is joining, its model is being read). With several networks, the panel asks which
+one; the first is the default. Closing the panel closes the network, and Zigbee2MQTT closes it by itself
+after 254 seconds at most.
+
+This needs a Sowel that has the Connections page (spec 243). An older one ignores it.
+
 ## Battery reporting (2.5.0+)
 
 Two things feed Sowel's low-battery monitoring (core spec 143):

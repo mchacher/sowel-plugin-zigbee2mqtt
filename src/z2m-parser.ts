@@ -4,6 +4,7 @@
  */
 
 import type { MqttConnector } from "./mqtt-connector.js";
+import { NetworkPairing } from "./pairing.js";
 import type { DiscoveryRegistry } from "./discovery-registry.js";
 import { isPilotWireExpose, pilotModeToSowel, pilotPayloadToSowel } from "./pilot-wire.js";
 import { Pj1203aHandler, isPj1203a } from "./pj1203a.js";
@@ -313,6 +314,8 @@ export class Zigbee2MqttParser {
   private batteryRefresh: BatteryRefresher;
   /** Orders kept for battery devices and sent again when they wake (Sowel spec 234). */
   private sleepyOrders: SleepyOrders;
+  /** Lets new devices in, from Sowel (Sowel spec 243). */
+  readonly pairing: NetworkPairing;
   /** null until bridge/info is seen; availability messages are queued meanwhile. */
   private availabilityEnabled: boolean | null = null;
   private pendingAvailability: { deviceName: string; status: "online" | "offline" }[] = [];
@@ -331,6 +334,7 @@ export class Zigbee2MqttParser {
     this.deviceManager = options.deviceManager;
     this.registry = options.registry;
     this.logger = options.logger.child({ module: "z2m-parser", baseTopic: options.baseTopic });
+    this.pairing = new NetworkPairing(options.baseTopic, options.mqttConnector, this.logger);
     this.pj1203a = new Pj1203aHandler(
       options.integrationId,
       options.devicePrefix,
@@ -382,6 +386,7 @@ export class Zigbee2MqttParser {
     this.mqttConnector.subscribe(`${this.baseTopic}/bridge/info`, (_topic, payload) => { this.handleBridgeInfo(payload); });
     this.mqttConnector.subscribe(`${this.baseTopic}/bridge/devices`, (_topic, payload) => { this.handleBridgeDevices(payload); });
     this.mqttConnector.subscribe(`${this.baseTopic}/bridge/event`, (_topic, payload) => { this.handleBridgeEvent(payload); });
+    this.mqttConnector.subscribe(`${this.baseTopic}/bridge/response/permit_join`, (_topic, payload) => { this.pairing.onResponse(JSON.parse(payload.toString())); });
     this.mqttConnector.subscribe(`${this.baseTopic}/+`, (topic, payload) => { this.handleDeviceState(topic, payload); });
     this.mqttConnector.subscribe(`${this.baseTopic}/+/availability`, (topic, payload) => { this.handleDeviceAvailability(topic, payload); });
     this.logger.info({ baseTopic: this.baseTopic }, "Zigbee2MQTT parser started");
@@ -419,6 +424,7 @@ export class Zigbee2MqttParser {
       }
       return;
     }
+    this.pairing.onOffline();
     this.markAllOffline();
   }
 
@@ -473,6 +479,7 @@ export class Zigbee2MqttParser {
   private handleBridgeInfo(payload: Buffer): void {
     try {
       const info = JSON.parse(payload.toString());
+      this.pairing.onInfo(info);
       const enabled = availabilityEnabledFromBridgeInfo(info);
       const previous = this.availabilityEnabled;
       this.availabilityEnabled = enabled;
@@ -532,6 +539,7 @@ export class Zigbee2MqttParser {
   private handleBridgeEvent(payload: Buffer): void {
     try {
       const event: Z2MBridgeEvent = JSON.parse(payload.toString());
+      this.pairing.onEvent(event);
       if (event.type === "device_joined" || event.type === "device_announce" || event.type === "device_interview") {
         this.logger.info({ eventType: event.type, data: event.data }, "Bridge event");
       }
