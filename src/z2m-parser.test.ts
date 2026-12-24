@@ -15,6 +15,14 @@ describe("inferCategory", () => {
     expect(inferCategory("linkquality", new Set(["linkquality"]))).toBe("generic");
   });
 
+  it("keeps a chip's and the soil's readings out of the room's (sowel spec 245)", () => {
+    const props = new Set(["device_temperature", "soil_temperature", "soil_moisture", "humidity"]);
+    expect(inferCategory("device_temperature", props)).toBe("temperature_device");
+    expect(inferCategory("soil_temperature", props)).toBe("temperature_soil");
+    expect(inferCategory("soil_moisture", props)).toBe("humidity_soil");
+    expect(inferCategory("humidity", props)).toBe("humidity");
+  });
+
   it("resolves `state` by context", () => {
     expect(inferCategory("state", new Set(["state"]), "switch")).toBe("light_state");
     expect(inferCategory("state", new Set(["state", "brightness"]))).toBe("light_state");

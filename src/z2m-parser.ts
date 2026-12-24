@@ -104,8 +104,10 @@ export function parseBridgeState(raw: string): "online" | "offline" | null {
 
 const PROPERTY_TO_CATEGORY: Record<string, DataCategory> = {
   occupancy: "motion", presence: "motion",
-  temperature: "temperature", device_temperature: "temperature", soil_temperature: "temperature",
-  humidity: "humidity", soil_moisture: "humidity",
+  // Sowel spec 245: `temperature` and `humidity` are the air inside a room, which
+  // the zone averages. A chip or the soil has a category of its own.
+  temperature: "temperature", device_temperature: "temperature_device", soil_temperature: "temperature_soil",
+  humidity: "humidity", soil_moisture: "humidity_soil",
   pressure: "pressure",
   illuminance: "luminosity", illuminance_lux: "luminosity",
   battery: "battery",
