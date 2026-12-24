@@ -2,12 +2,12 @@
   "id": "zigbee2mqtt",
   "type": "integration",
   "name": "Zigbee2MQTT",
-  "version": "2.12.1",
+  "version": "2.12.2",
   "description": "Zigbee devices via Zigbee2MQTT MQTT bridge (multi-coordinator)",
   "icon": "Radio",
   "repo": "mchacher/sowel-plugin-zigbee2mqtt",
   "author": "mchacher",
-  "sowelVersion": ">=1.59.0",
+  "sowelVersion": ">=1.102.0",
   "settings": [
     {
       "key": "mqtt_url",
