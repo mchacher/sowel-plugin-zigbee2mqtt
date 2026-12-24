@@ -84,6 +84,8 @@ class Zigbee2MqttPlugin implements IntegrationPlugin {
   private registry: DiscoveryRegistry | null = null;
   /** One parser per Zigbee2MQTT network, by base topic: orders go through it (spec 234). */
   private readonly parsers = new Map<string, Zigbee2MqttParser>();
+  /** By base topic, the devices to put back online when their bridge returns. */
+  private readonly onlineBeforeOutage = new Map<string, Set<string>>();
   /** Sowel's "Add a device" (Sowel spec 243). */
   readonly pairing = pairingOf(
     () => new Map([...this.parsers].map(([topic, parser]) => [topic, parser.pairing])),
@@ -168,7 +170,10 @@ class Zigbee2MqttPlugin implements IntegrationPlugin {
       this.registry = registry;
       this.parsers.clear();
       for (const topic of this.topics) {
+        const onlineBeforeOutage = this.onlineBeforeOutage.get(topic.baseTopic) ?? new Set<string>();
+        this.onlineBeforeOutage.set(topic.baseTopic, onlineBeforeOutage);
         const parser = new Zigbee2MqttParser({
+          onlineBeforeOutage,
           integrationId: INTEGRATION_ID,
           baseTopic: topic.baseTopic,
           devicePrefix: topic.devicePrefix,

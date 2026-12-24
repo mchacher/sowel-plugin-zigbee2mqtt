@@ -295,6 +295,8 @@ export interface ParserOptions {
   logger: Logger;
   /** Hours between two battery reads of one device; 0 disables (issue #23). */
   batteryRefreshHours?: number;
+  /** Kept by the plugin, so that a restart during an outage forgets nothing. */
+  onlineBeforeOutage?: Set<string>;
 }
 
 /** One instance per Zigbee2MQTT network; several share the MQTT connection. */
@@ -324,9 +326,10 @@ export class Zigbee2MqttParser {
   /** null until bridge/state is seen. */
   private bridgeOnline: boolean | null = null;
   /** Source ids to put back online when the bridge returns (sowel#1452). */
-  private onlineBeforeOutage = new Set<string>();
+  private readonly onlineBeforeOutage: Set<string>;
 
   constructor(options: ParserOptions) {
+    this.onlineBeforeOutage = options.onlineBeforeOutage ?? new Set();
     this.integrationId = options.integrationId;
     this.baseTopic = options.baseTopic;
     this.devicePrefix = options.devicePrefix;
@@ -417,8 +420,8 @@ export class Zigbee2MqttParser {
     this.bridgeOnline = online;
 
     if (online) {
+      this.restoreAfterOutage();
       if (!first) {
-        this.restoreAfterOutage();
         this.batteryRefresh.bridgeRestarted();
         this.sleepyOrders.bridgeRestarted();
       }
@@ -440,6 +443,8 @@ export class Zigbee2MqttParser {
    * bridge coming back says nothing new about it.
    */
   private restoreAfterOutage(): void {
+    // Until the device list is read, there is nothing to match them with.
+    if (this.onlineBeforeOutage.size === 0 || this.knownSourceIds.size === 0) return;
     const restored = [...this.onlineBeforeOutage].filter((id) => this.knownSourceIds.has(id));
     this.onlineBeforeOutage.clear();
     this.logger.info({ devices: restored.length }, "Zigbee2MQTT bridge back online — restoring its devices");
@@ -533,6 +538,7 @@ export class Zigbee2MqttParser {
       // order: a bridge already known to be down must still reach the devices
       // discovered after it.
       if (this.bridgeOnline === false) this.markAllOffline();
+      else if (this.bridgeOnline) this.restoreAfterOutage();
     } catch (err) { this.logger.error({ err } as Record<string, unknown>, "Failed to parse bridge/devices"); }
   }
 
@@ -624,14 +630,12 @@ export class Zigbee2MqttParser {
       ? this.pj1203a.sourceIds(deviceName)
       : [this.sourceId(deviceName)];
     for (const sourceDeviceId of sourceIds) {
-      if (this.bridgeOnline === false) {
-        // A retained topic read while the bridge is down is Z2M's last word on
-        // the device: it decides what to restore, but nothing is reachable now.
-        if (status === "online") {
-          this.onlineBeforeOutage.add(sourceDeviceId);
-          continue;
-        }
-        this.onlineBeforeOutage.delete(sourceDeviceId);
+      // A retained topic is Z2M's last word on the device: read while the bridge
+      // is down, it decides what to restore, but nothing is reachable now.
+      if (status === "offline") this.onlineBeforeOutage.delete(sourceDeviceId);
+      else if (this.bridgeOnline === false) {
+        this.onlineBeforeOutage.add(sourceDeviceId);
+        continue;
       }
       this.deviceManager.updateDeviceStatus(this.integrationId, sourceDeviceId, status);
     }
