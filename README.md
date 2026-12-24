@@ -41,7 +41,7 @@ order:
 zigbee2mqtt, zigbee2mqtt_maison2, zigbee2mqtt_garage
 ```
 
-- The **first** network is primary: its devices keep their bare `friendly_name` as Sowel source id,
+- The **first** network ever listed is primary: its devices keep their bare `friendly_name` as Sowel source id,
   so an existing install and its equipment bindings survive the upgrade untouched.
 - Every **other** network prefixes its devices with its base topic — `zigbee2mqtt_maison2/salon` —
   so two networks hosting the same friendly name stay two distinct Sowel devices.
@@ -50,8 +50,12 @@ zigbee2mqtt, zigbee2mqtt_maison2, zigbee2mqtt_garage
   only safe when friendly names are unique across networks; on a collision the two devices merge
   into one and a warning is logged.
 
-**Do not reorder the list** and do not change a prefix once devices exist: source ids are derived
-from it, so any change orphans the affected devices and drops their equipment bindings.
+Sowel remembers the prefix of each network, so reordering the list renames no device. **Do not change a
+prefix** by hand once devices exist: source ids are derived from it, so any change orphans the
+affected devices and drops their equipment bindings.
+
+A network taken off the list keeps its devices in Sowel, offline, with their equipments. They work
+again when it is put back. To get rid of them, delete each one from its own page in Devices.
 
 Stale-device cleanup runs on the union of all networks and only once each of them has published its
 `bridge/devices`. A network whose Z2M instance is down therefore never gets its devices purged.

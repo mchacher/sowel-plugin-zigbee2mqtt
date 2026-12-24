@@ -11,7 +11,15 @@ import { DEFAULT_MQTT_URL } from "./mqtt-status-detail.js";
 import { Zigbee2MqttParser } from "./z2m-parser.js";
 import { pairingOf, type PairingControl } from "./pairing.js";
 import { DiscoveryRegistry } from "./discovery-registry.js";
-import { parseBaseTopics, resolveDevice, type TopicConfig } from "./base-topics.js";
+import {
+  formerNetworkOf,
+  parseBaseTopics,
+  readPrefixes,
+  rememberPrefixes,
+  resolveDevice,
+  type NetworkPrefixes,
+  type TopicConfig,
+} from "./base-topics.js";
 import { pilotPayloadToZ2m } from "./pilot-wire.js";
 import { parseRefreshHours } from "./battery-refresh.js";
 
@@ -29,7 +37,7 @@ interface Logger {
 }
 
 interface EventBus { emit(event: unknown): void; }
-interface SettingsManager { get(key: string): string | undefined; }
+interface SettingsManager { get(key: string): string | undefined; set(key: string, value: string): void; }
 
 interface DeviceManager {
   upsertFromDiscovery(integrationId: string, source: string, discovered: unknown): void;
@@ -80,6 +88,8 @@ class Zigbee2MqttPlugin implements IntegrationPlugin {
   private status: IntegrationStatus = "disconnected";
   /** One entry per Zigbee2MQTT network, in `base_topic` order. */
   private topics: TopicConfig[] = [];
+  /** Device prefix of every network ever served, listed now or not. */
+  private prefixes: NetworkPrefixes = {};
   /** Records which network discovered each device — authoritative for order routing. */
   private registry: DiscoveryRegistry | null = null;
   /** One parser per Zigbee2MQTT network, by base topic: orders go through it (spec 234). */
@@ -134,11 +144,12 @@ class Zigbee2MqttPlugin implements IntegrationPlugin {
     // process holding the same clientId can't kick this one in a loop.
     const baseClientId = this.getSetting("mqtt_client_id") ?? "sowel-z2m";
     const mqttClientId = `${baseClientId}-${Math.random().toString(36).slice(2, 8)}`;
-    this.topics = parseBaseTopics(this.getSetting("base_topic"));
     const batteryRefreshHours = parseRefreshHours(this.getSetting("battery_refresh_hours"));
 
     try {
+      this.readNetworks();
       this.reclaimLegacyDevices();
+      this.setFormerDevicesOffline();
 
       const connector = new MqttConnector(
         mqttUrl,
@@ -166,6 +177,7 @@ class Zigbee2MqttPlugin implements IntegrationPlugin {
         INTEGRATION_ID,
         this.deviceManager,
         this.logger,
+        (id) => formerNetworkOf(id, this.topics, this.prefixes) !== undefined,
       );
       this.registry = registry;
       this.parsers.clear();
@@ -215,6 +227,9 @@ class Zigbee2MqttPlugin implements IntegrationPlugin {
 
   async executeOrder(device: Device, orderKey: string, value: unknown): Promise<void> {
     if (!this.mqttConnector?.isConnected()) throw new Error("MQTT not connected");
+    const former = formerNetworkOf(device.sourceDeviceId, this.topics, this.prefixes);
+    // Sent to another network, it could act on a device of the same name.
+    if (former) throw new Error(`Zigbee network "${former}" is no longer used`);
     // The network that discovered the device owns it — the prefix alone can't
     // tell, since a `topic:` entry produces unprefixed ids. The prefix-based
     // fallback only covers an order arriving before `bridge/devices` (retained,
@@ -243,6 +258,26 @@ class Zigbee2MqttPlugin implements IntegrationPlugin {
     const parser = this.parsers.get(baseTopic);
     if (parser) parser.sendOrder(deviceName, wire, !isCompositeValue);
     else this.mqttConnector.publish(topic, JSON.stringify(wire));
+  }
+
+  /** The networks to serve, each under the device prefix it always had. */
+  private readNetworks(): void {
+    const key = `integration.${INTEGRATION_ID}.network_prefixes`;
+    const before = this.settingsManager.get(key);
+    const known = readPrefixes(before);
+    this.topics = parseBaseTopics(this.getSetting("base_topic"), known);
+    this.prefixes = rememberPrefixes(known, this.topics);
+    const now = JSON.stringify(this.prefixes);
+    if (now !== before) this.settingsManager.set(key, now);
+  }
+
+  /** Nothing listens to them any more: they must not look alive. */
+  private setFormerDevicesOffline(): void {
+    for (const { integrationId, sourceDeviceId, status } of this.deviceManager.getAll()) {
+      if (integrationId !== INTEGRATION_ID || status === "offline") continue;
+      if (!formerNetworkOf(sourceDeviceId, this.topics, this.prefixes)) continue;
+      this.deviceManager.updateDeviceStatus(INTEGRATION_ID, sourceDeviceId, "offline");
+    }
   }
 
   /**

@@ -377,8 +377,7 @@ export class Zigbee2MqttParser {
 
   /**
    * Sowel source device id for a Z2M friendly name on this network.
-   * Only the prefix distinguishes two networks, so an id stays stable as long
-   * as the base topic list keeps its order.
+   * Only the prefix distinguishes two networks, and a network keeps its own.
    */
   private sourceId(friendlyName: string): string {
     return `${this.devicePrefix}${friendlyName}`;
