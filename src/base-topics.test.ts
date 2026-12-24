@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { parseBaseTopics, resolveDevice } from "./base-topics.js";
+import {
+  formerNetworkOf,
+  parseBaseTopics,
+  readPrefixes,
+  rememberPrefixes,
+  resolveDevice,
+} from "./base-topics.js";
 
 describe("parseBaseTopics", () => {
   it("falls back to the default topic when unset or blank", () => {
@@ -106,5 +112,50 @@ describe("resolveDevice", () => {
         deviceName: "salon",
       });
     });
+  });
+});
+
+describe("remembered prefixes", () => {
+  /** Serve these lists one after the other, as after as many restarts. */
+  const serve = (...lists: string[]) => {
+    let known = {};
+    let topics = parseBaseTopics("", known);
+    for (const list of lists) {
+      topics = parseBaseTopics(list, known);
+      known = rememberPrefixes(known, topics);
+    }
+    return { known, prefixes: Object.fromEntries(topics.map((t) => [t.baseTopic, t.devicePrefix])) };
+  };
+
+  it.each([
+    ["the first one is taken off", ["a, b", "b"], { b: "b/" }],
+    ["the first one comes back last", ["a, b", "b", "b, a"], { b: "b/", a: "" }],
+    ["the second one comes back", ["a, b", "a", "a, b"], { a: "", b: "b/" }],
+    ["the list is reordered", ["a, b", "b, a"], { b: "b/", a: "" }],
+    ["one is put before the others", ["a, b", "c, a, b"], { c: "c/", a: "", b: "b/" }],
+    ["another is added while the first is away", ["a, b", "b", "b, c", "b, c, a"], { b: "b/", c: "c/", a: "" }],
+    ["the only one is renamed", ["a", "c"], { c: "" }],
+    ["a prefix is given by hand", ["a, b", "a, b:m2"], { a: "", b: "m2/" }],
+  ])("renames no device when %s", (_when, lists, expected) => {
+    expect(serve(...lists).prefixes).toEqual(expected);
+  });
+
+  it("tells the devices of a network set aside from those of the others", () => {
+    const of = (id: string, ...lists: string[]) => {
+      const { known } = serve(...lists);
+      return formerNetworkOf(id, parseBaseTopics(lists.at(-1), known), known);
+    };
+    expect(of("b/volet", "a, b", "a")).toBe("b");
+    expect(of("lampe", "a, b", "a")).toBeUndefined();
+    expect(of("lampe", "a, b", "b")).toBe("a");
+    expect(of("b/volet", "a, b", "b")).toBeUndefined();
+    // Renamed: the new network has taken the place of the old one.
+    expect(of("lampe", "a", "c")).toBeUndefined();
+    // A friendly name may carry a slash.
+    expect(of("salon/lampe", "a, b", "a")).toBeUndefined();
+  });
+
+  it("starts afresh from a setting it cannot read", () => {
+    for (const raw of [undefined, "", "{", "[1]", "null", '{"a":1}']) expect(readPrefixes(raw)).toEqual({});
   });
 });

@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { DiscoveryRegistry } from "./discovery-registry.js";
 
 function makeDeps() {
-  const deviceManager = { removeStaleDevices: vi.fn(), logSummary: vi.fn() };
+  const deviceManager = { getAll: () => [], removeStaleDevices: vi.fn(), logSummary: vi.fn() };
   const warn = vi.fn();
   const logger = { child: () => logger, info: vi.fn(), warn } as never;
   return { deviceManager, logger, warn };

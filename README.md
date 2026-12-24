@@ -41,7 +41,7 @@ order:
 zigbee2mqtt, zigbee2mqtt_maison2, zigbee2mqtt_garage
 ```
 
-- The **first** network is primary: its devices keep their bare `friendly_name` as Sowel source id,
+- The **first** network ever listed is primary: its devices keep their bare `friendly_name` as Sowel source id,
   so an existing install and its equipment bindings survive the upgrade untouched.
 - Every **other** network prefixes its devices with its base topic — `zigbee2mqtt_maison2/salon` —
   so two networks hosting the same friendly name stay two distinct Sowel devices.
@@ -50,8 +50,12 @@ zigbee2mqtt, zigbee2mqtt_maison2, zigbee2mqtt_garage
   only safe when friendly names are unique across networks; on a collision the two devices merge
   into one and a warning is logged.
 
-**Do not reorder the list** and do not change a prefix once devices exist: source ids are derived
-from it, so any change orphans the affected devices and drops their equipment bindings.
+Sowel remembers the prefix of each network, so reordering the list renames no device. **Do not change a
+prefix** by hand once devices exist: source ids are derived from it, so any change orphans the
+affected devices and drops their equipment bindings.
+
+A network taken off the list keeps its devices in Sowel, offline, with their equipments. They work
+again when it is put back. To get rid of them, delete each one from its own page in Devices.
 
 Stale-device cleanup runs on the union of all networks and only once each of them has published its
 `bridge/devices`. A network whose Z2M instance is down therefore never gets its devices purged.
@@ -85,6 +89,17 @@ worked because the default topic and the plugin id are both `zigbee2mqtt`. An in
 A battery Zigbee device sleeps and listens only right after it sent a message, so an order published while it sleeps is lost. The plugin publishes the order at once, as before. For a battery device (`power_source: Battery`) it also keeps a motion sensor's settings (`sensitivity`, `keep_time` on a device that reports `occupancy`; never an actuator order such as a blind's STOP or a setpoint): each later message from the device (it is awake) sends it again, at most every 30 s, until Zigbee2MQTT reports the new value. It gives up after 10 sends or 7 days, with a warning in the logs. The newest value per key wins; a restart forgets them, and for a minute after the bridge restarts nothing is sent. Mains devices and other orders are unchanged.
 
 A motion sensor's `sensitivity` (a device that also reports `occupancy`) is published as data category `motion_sensitivity` and order category `set_motion_sensitivity` (Sowel spec 234), so the `sensor` equipment binds it and its page offers Low / Medium / High.
+
+## Adding a device from Sowel (2.13.0+)
+
+Sowel's "Add a device" panel lets new devices join without opening Zigbee2MQTT's own page. The plugin
+publishes `<base_topic>/bridge/request/permit_join` and waits for the answer of Zigbee2MQTT, so a refusal
+or a bridge that is down is told. It follows `bridge/info` (opened or closed from elsewhere) and
+`bridge/event` (a device is joining, its model is being read). With several networks, the panel asks which
+one; the first is the default. Closing the panel closes the network, and Zigbee2MQTT closes it by itself
+after 254 seconds at most.
+
+This needs a Sowel that has the Connections page (spec 243). An older one ignores it.
 
 ## Battery reporting (2.5.0+)
 

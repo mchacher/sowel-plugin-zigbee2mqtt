@@ -4,6 +4,7 @@
  */
 
 import type { MqttConnector } from "./mqtt-connector.js";
+import { NetworkPairing } from "./pairing.js";
 import type { DiscoveryRegistry } from "./discovery-registry.js";
 import { isPilotWireExpose, pilotModeToSowel, pilotPayloadToSowel } from "./pilot-wire.js";
 import { Pj1203aHandler, isPj1203a } from "./pj1203a.js";
@@ -296,6 +297,8 @@ export interface ParserOptions {
   logger: Logger;
   /** Hours between two battery reads of one device; 0 disables (issue #23). */
   batteryRefreshHours?: number;
+  /** Kept by the plugin, so that a restart during an outage forgets nothing. */
+  onlineBeforeOutage?: Set<string>;
 }
 
 /** One instance per Zigbee2MQTT network; several share the MQTT connection. */
@@ -315,6 +318,8 @@ export class Zigbee2MqttParser {
   private batteryRefresh: BatteryRefresher;
   /** Orders kept for battery devices and sent again when they wake (Sowel spec 234). */
   private sleepyOrders: SleepyOrders;
+  /** Lets new devices in, from Sowel (Sowel spec 243). */
+  readonly pairing: NetworkPairing;
   /** null until bridge/info is seen; availability messages are queued meanwhile. */
   private availabilityEnabled: boolean | null = null;
   private pendingAvailability: { deviceName: string; status: "online" | "offline" }[] = [];
@@ -323,9 +328,10 @@ export class Zigbee2MqttParser {
   /** null until bridge/state is seen. */
   private bridgeOnline: boolean | null = null;
   /** Source ids to put back online when the bridge returns (sowel#1452). */
-  private onlineBeforeOutage = new Set<string>();
+  private readonly onlineBeforeOutage: Set<string>;
 
   constructor(options: ParserOptions) {
+    this.onlineBeforeOutage = options.onlineBeforeOutage ?? new Set();
     this.integrationId = options.integrationId;
     this.baseTopic = options.baseTopic;
     this.devicePrefix = options.devicePrefix;
@@ -333,6 +339,7 @@ export class Zigbee2MqttParser {
     this.deviceManager = options.deviceManager;
     this.registry = options.registry;
     this.logger = options.logger.child({ module: "z2m-parser", baseTopic: options.baseTopic });
+    this.pairing = new NetworkPairing(options.baseTopic, options.mqttConnector, this.logger);
     this.pj1203a = new Pj1203aHandler(
       options.integrationId,
       options.devicePrefix,
@@ -372,8 +379,7 @@ export class Zigbee2MqttParser {
 
   /**
    * Sowel source device id for a Z2M friendly name on this network.
-   * Only the prefix distinguishes two networks, so an id stays stable as long
-   * as the base topic list keeps its order.
+   * Only the prefix distinguishes two networks, and a network keeps its own.
    */
   private sourceId(friendlyName: string): string {
     return `${this.devicePrefix}${friendlyName}`;
@@ -384,6 +390,7 @@ export class Zigbee2MqttParser {
     this.mqttConnector.subscribe(`${this.baseTopic}/bridge/info`, (_topic, payload) => { this.handleBridgeInfo(payload); });
     this.mqttConnector.subscribe(`${this.baseTopic}/bridge/devices`, (_topic, payload) => { this.handleBridgeDevices(payload); });
     this.mqttConnector.subscribe(`${this.baseTopic}/bridge/event`, (_topic, payload) => { this.handleBridgeEvent(payload); });
+    this.mqttConnector.subscribe(`${this.baseTopic}/bridge/response/permit_join`, (_topic, payload) => { this.pairing.onResponse(JSON.parse(payload.toString())); });
     this.mqttConnector.subscribe(`${this.baseTopic}/+`, (topic, payload) => { this.handleDeviceState(topic, payload); });
     this.mqttConnector.subscribe(`${this.baseTopic}/+/availability`, (topic, payload) => { this.handleDeviceAvailability(topic, payload); });
     this.logger.info({ baseTopic: this.baseTopic }, "Zigbee2MQTT parser started");
@@ -414,13 +421,14 @@ export class Zigbee2MqttParser {
     this.bridgeOnline = online;
 
     if (online) {
+      this.restoreAfterOutage();
       if (!first) {
-        this.restoreAfterOutage();
         this.batteryRefresh.bridgeRestarted();
         this.sleepyOrders.bridgeRestarted();
       }
       return;
     }
+    this.pairing.onOffline();
     this.markAllOffline();
   }
 
@@ -436,6 +444,8 @@ export class Zigbee2MqttParser {
    * bridge coming back says nothing new about it.
    */
   private restoreAfterOutage(): void {
+    // Until the device list is read, there is nothing to match them with.
+    if (this.onlineBeforeOutage.size === 0 || this.knownSourceIds.size === 0) return;
     const restored = [...this.onlineBeforeOutage].filter((id) => this.knownSourceIds.has(id));
     this.onlineBeforeOutage.clear();
     this.logger.info({ devices: restored.length }, "Zigbee2MQTT bridge back online — restoring its devices");
@@ -475,6 +485,7 @@ export class Zigbee2MqttParser {
   private handleBridgeInfo(payload: Buffer): void {
     try {
       const info = JSON.parse(payload.toString());
+      this.pairing.onInfo(info);
       const enabled = availabilityEnabledFromBridgeInfo(info);
       const previous = this.availabilityEnabled;
       this.availabilityEnabled = enabled;
@@ -528,12 +539,14 @@ export class Zigbee2MqttParser {
       // order: a bridge already known to be down must still reach the devices
       // discovered after it.
       if (this.bridgeOnline === false) this.markAllOffline();
+      else if (this.bridgeOnline) this.restoreAfterOutage();
     } catch (err) { this.logger.error({ err } as Record<string, unknown>, "Failed to parse bridge/devices"); }
   }
 
   private handleBridgeEvent(payload: Buffer): void {
     try {
       const event: Z2MBridgeEvent = JSON.parse(payload.toString());
+      this.pairing.onEvent(event);
       if (event.type === "device_joined" || event.type === "device_announce" || event.type === "device_interview") {
         this.logger.info({ eventType: event.type, data: event.data }, "Bridge event");
       }
@@ -556,6 +569,7 @@ export class Zigbee2MqttParser {
       data = parsed as Record<string, unknown>;
       if (this.pj1203a.isKnown(rest)) {
         this.pj1203a.handleState(rest, data as Record<string, unknown>);
+        for (const id of this.pj1203a.sourceIds(rest)) this.stayOffline(id);
         return;
       }
       const sourceId = this.sourceId(rest);
@@ -564,6 +578,7 @@ export class Zigbee2MqttParser {
         sourceId,
         pilotPayloadToSowel(this.energyCounter.normalise(sourceId, data as Record<string, unknown>)),
       );
+      this.stayOffline(sourceId);
     } catch { /* non-JSON ignored */ return; }
     try {
       this.sleepyOrders.onState(rest, data);
@@ -575,6 +590,15 @@ export class Zigbee2MqttParser {
     } catch (err) {
       this.logger.error({ err, device: rest } as Record<string, unknown>, "Battery refresh failed");
     }
+  }
+
+  /**
+   * A value read while the bridge is down was retained by the broker (Z2M's
+   * `retain` option). Sowel takes any value as a sign of life: nothing is alive.
+   */
+  private stayOffline(sourceDeviceId: string): void {
+    if (this.bridgeOnline !== false) return;
+    this.deviceManager.updateDeviceStatus(this.integrationId, sourceDeviceId, "offline");
   }
 
   private handleDeviceAvailability(topic: string, payload: Buffer): void {
@@ -607,14 +631,12 @@ export class Zigbee2MqttParser {
       ? this.pj1203a.sourceIds(deviceName)
       : [this.sourceId(deviceName)];
     for (const sourceDeviceId of sourceIds) {
-      if (this.bridgeOnline === false) {
-        // A retained topic read while the bridge is down is Z2M's last word on
-        // the device: it decides what to restore, but nothing is reachable now.
-        if (status === "online") {
-          this.onlineBeforeOutage.add(sourceDeviceId);
-          continue;
-        }
-        this.onlineBeforeOutage.delete(sourceDeviceId);
+      // A retained topic is Z2M's last word on the device: read while the bridge
+      // is down, it decides what to restore, but nothing is reachable now.
+      if (status === "offline") this.onlineBeforeOutage.delete(sourceDeviceId);
+      else if (this.bridgeOnline === false) {
+        this.onlineBeforeOutage.add(sourceDeviceId);
+        continue;
       }
       this.deviceManager.updateDeviceStatus(this.integrationId, sourceDeviceId, status);
     }

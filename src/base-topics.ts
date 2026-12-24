@@ -16,6 +16,10 @@
  * `topic:` (empty) to opt out of prefixing entirely — legitimate when the
  * friendly names are known to be unique across networks, at the cost of two
  * same-named devices silently collapsing into one if they ever collide.
+ *
+ * The prefix of a network is remembered once given (`network_prefixes`): taking
+ * a network off the list, putting it back or reordering the list renames no
+ * device, so the equipments bound to them keep working.
  */
 
 export interface TopicConfig {
@@ -30,14 +34,61 @@ export interface TopicConfig {
 
 export const DEFAULT_BASE_TOPIC = "zigbee2mqtt";
 
+/** Device prefix of every network ever served, by base topic. */
+export type NetworkPrefixes = Record<string, string>;
+
+/** The remembered prefixes, or none when the setting is absent or malformed. */
+export function readPrefixes(raw: string | undefined): NetworkPrefixes {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? "{}");
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === "string"),
+    );
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * What to remember from now on. The unprefixed place has one holder: a network
+ * that takes it from one no longer listed (a renamed base topic) replaces it.
+ */
+export function rememberPrefixes(known: NetworkPrefixes, topics: TopicConfig[]): NetworkPrefixes {
+  const listed = new Set(topics.map((t) => t.baseTopic));
+  const taken = new Set(topics.map((t) => t.devicePrefix));
+  const kept = Object.entries(known).filter(([topic, p]) => !listed.has(topic) && !taken.has(p));
+  return Object.fromEntries([...kept, ...topics.map((t) => [t.baseTopic, t.devicePrefix])]);
+}
+
+/**
+ * The network a device belongs to when it is one this plugin served and no
+ * longer does. Its devices stay in Sowel: the network may come back.
+ */
+export function formerNetworkOf(
+  sourceDeviceId: string,
+  topics: TopicConfig[],
+  known: NetworkPrefixes,
+): string | undefined {
+  const listed = new Set(topics.map((t) => t.devicePrefix));
+  const [topic, prefix] =
+    [...Object.entries(known), ...topics.map((t) => [t.baseTopic, t.devicePrefix] as const)]
+      .filter(([, p]) => sourceDeviceId.startsWith(p))
+      .sort((a, b) => b[1].length - a[1].length)[0] ?? [];
+  return prefix === undefined || listed.has(prefix) ? undefined : topic;
+}
+
 /**
  * Parse the `base_topic` setting into an ordered network list.
  * Blank entries and duplicate topics are dropped; an empty setting falls back
- * to the single default topic.
+ * to the single default topic. A network without an explicit prefix keeps the
+ * one it is `known` by.
  */
-export function parseBaseTopics(raw: string | undefined): TopicConfig[] {
-  const seen = new Set<string>();
-  const parsed: TopicConfig[] = [];
+export function parseBaseTopics(
+  raw: string | undefined,
+  known: NetworkPrefixes = {},
+): TopicConfig[] {
+  const entries: Array<{ baseTopic: string; prefix: string | undefined }> = [];
 
   for (const part of (raw ?? "").split(",")) {
     const entry = part.trim();
@@ -47,21 +98,23 @@ export function parseBaseTopics(raw: string | undefined): TopicConfig[] {
     // first colon, so an empty one is an explicit "no prefix".
     const colon = entry.indexOf(":");
     const baseTopic = (colon === -1 ? entry : entry.slice(0, colon)).trim().replace(/\/+$/, "");
-    if (!baseTopic || seen.has(baseTopic)) continue;
-    seen.add(baseTopic);
+    if (!baseTopic || entries.some((e) => e.baseTopic === baseTopic)) continue;
 
     const alias = colon === -1 ? undefined : entry.slice(colon + 1).trim().replace(/\/+$/, "");
-    const defaultPrefix = parsed.length === 0 ? "" : baseTopic;
-    const prefix = alias ?? defaultPrefix;
-
-    parsed.push({ baseTopic, devicePrefix: prefix === "" ? "" : `${prefix}/` });
+    const prefix = alias === undefined ? known[baseTopic] : alias === "" ? "" : `${alias}/`;
+    entries.push({ baseTopic, prefix });
   }
 
-  if (parsed.length === 0) {
-    parsed.push({ baseTopic: DEFAULT_BASE_TOPIC, devicePrefix: "" });
+  if (entries.length === 0) {
+    entries.push({ baseTopic: DEFAULT_BASE_TOPIC, prefix: known[DEFAULT_BASE_TOPIC] });
   }
 
-  return parsed;
+  // The first network is the unprefixed one, unless another listed one already was.
+  const unprefixed = entries.some((e) => e.prefix === "" && known[e.baseTopic] === "");
+  return entries.map(({ baseTopic, prefix }, i) => ({
+    baseTopic,
+    devicePrefix: prefix ?? (i === 0 && !unprefixed ? "" : `${baseTopic}/`),
+  }));
 }
 
 export interface ResolvedDevice {
@@ -82,7 +135,7 @@ export interface ResolvedDevice {
  *
  * Otherwise, longest prefix wins, so a topic that is itself a prefix of
  * another one still resolves to the right network. Anything unprefixed belongs
- * to the primary.
+ * to the unprefixed network.
  */
 export function resolveDevice(
   topics: TopicConfig[],
@@ -112,8 +165,9 @@ export function resolveDevice(
     }
   }
 
+  const unprefixed = topics.find((t) => t.devicePrefix === "") ?? topics[0];
   return {
-    baseTopic: topics[0]?.baseTopic ?? DEFAULT_BASE_TOPIC,
+    baseTopic: unprefixed?.baseTopic ?? DEFAULT_BASE_TOPIC,
     deviceName: sourceDeviceId,
   };
 }

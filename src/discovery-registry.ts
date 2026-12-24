@@ -10,9 +10,13 @@
  * That last condition is deliberately fail-safe: a network whose Z2M instance is
  * down never reports, so nothing is pruned at all rather than its devices being
  * wrongly declared stale.
+ *
+ * The devices of a network no longer served are kept too: nothing says they are
+ * gone, and deleting them would take them out of their equipments.
  */
 
 interface DeviceManager {
+  getAll(): { integrationId: string; sourceDeviceId: string }[];
   removeStaleDevices(integrationId: string, activeDeviceIds: Set<string>): void;
   logSummary(): void;
 }
@@ -29,13 +33,17 @@ export class DiscoveryRegistry {
   private readonly integrationId: string;
   private readonly deviceManager: DeviceManager;
   private readonly logger: Logger;
+  /** Whether a device belongs to a network no longer served. */
+  private readonly isFormer: (sourceDeviceId: string) => boolean;
 
   constructor(
     baseTopics: string[],
     integrationId: string,
     deviceManager: DeviceManager,
     logger: Logger,
+    isFormer: (sourceDeviceId: string) => boolean = () => false,
   ) {
+    this.isFormer = isFormer;
     this.expected = new Set(baseTopics);
     this.integrationId = integrationId;
     this.deviceManager = deviceManager;
@@ -62,6 +70,16 @@ export class DiscoveryRegistry {
     const union = new Set<string>();
     for (const ids of this.reported.values()) {
       for (const id of ids) union.add(id);
+    }
+
+    // Sowel refuses an empty set, read as a failed discovery: the devices kept
+    // must not turn it into one that deletes.
+    if (union.size > 0) {
+      for (const device of this.deviceManager.getAll()) {
+        if (device.integrationId === this.integrationId && this.isFormer(device.sourceDeviceId)) {
+          union.add(device.sourceDeviceId);
+        }
+      }
     }
 
     this.deviceManager.removeStaleDevices(this.integrationId, union);

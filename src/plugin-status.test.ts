@@ -57,8 +57,10 @@ function makeDeps(logger: ReturnType<typeof makeLogger>) {
     settingsManager: {
       get: (key: string) =>
         key === "integration.zigbee2mqtt.mqtt_url" ? "mqtt://broker:1883" : undefined,
+      set: vi.fn(),
     },
     deviceManager: {
+      getAll: () => [],
       upsertFromDiscovery: vi.fn(),
       updateDeviceData: vi.fn(),
       updateDeviceStatus: vi.fn(),

@@ -167,7 +167,7 @@ describe("discovery order wire values (issue #4)", () => {
 import { availabilityEnabledFromBridgeInfo, parseBridgeState } from "./z2m-parser.js";
 
 /** `stored` is what Sowel already holds, as after a plugin restart. */
-function makeParser(stored: Record<string, string> = {}) {
+function makeParser(stored: Record<string, string> = {}, onlineBeforeOutage?: Set<string>) {
   const handlers = new Map<string, (topic: string, payload: Buffer) => void>();
   const statusUpdates: { name: string; status: string }[] = [];
   const statuses = new Map(Object.entries(stored));
@@ -206,11 +206,13 @@ function makeParser(stored: Record<string, string> = {}) {
     deviceManager: deviceManager as any,
     registry: { report: () => {} } as any,
     logger,
+    onlineBeforeOutage,
   });
   parser.start();
   // Bridge topics are subscribed under their exact name, devices under a wildcard.
   const send = (topic: string, payload: unknown) =>
-    (handlers.get(topic) ?? handlers.get("z2m/+/availability")!)(
+    (handlers.get(topic) ??
+      handlers.get(topic.split("/").length === 2 ? "z2m/+" : "z2m/+/availability")!)(
       topic,
       Buffer.from(typeof payload === "string" ? payload : JSON.stringify(payload)),
     );
@@ -345,6 +347,21 @@ describe("bridge/state", () => {
     expect(statusUpdates).toEqual([{ name: "lamp", status: "online" }]);
   });
 
+  it("does not take a value the broker retained for a sign of life", () => {
+    const { send, statusUpdates } = makeParser({ relay: "offline", lamp: "offline" });
+    send("z2m/bridge/devices", devices);
+    send("z2m/bridge/state", { state: "offline" });
+    statusUpdates.length = 0;
+
+    send("z2m/relay", { state: "ON" });
+    expect(statusUpdates.at(-1)).toEqual({ name: "relay", status: "offline" });
+
+    send("z2m/bridge/state", { state: "online" });
+    statusUpdates.length = 0;
+    send("z2m/relay", { state: "ON" });
+    expect(statusUpdates).toEqual([]);
+  });
+
   it("lets availability read during the outage decide what to restore", () => {
     // Sowel restarted while the bridge is down: it holds everything offline.
     const { send, statusUpdates } = makeParser({ relay: "offline", lamp: "online" });
@@ -361,6 +378,29 @@ describe("bridge/state", () => {
     send("z2m/bridge/state", { state: "online" });
 
     expect(statusUpdates).toEqual([{ name: "relay", status: "online" }]);
+  });
+
+  it("restores after a plugin restart during the outage, whatever comes first", () => {
+    const kept = new Set<string>();
+    const before = makeParser({ relay: "online", lamp: "online" }, kept);
+    before.send("z2m/bridge/devices", devices);
+    before.send("z2m/bridge/state", { state: "offline" });
+
+    // Restarted while the bridge is still down: every device reads offline.
+    const during = makeParser({ relay: "offline", lamp: "offline" }, kept);
+    during.send("z2m/bridge/state", { state: "offline" });
+    during.send("z2m/bridge/devices", devices);
+
+    // Restarted again, and the bridge came back meanwhile.
+    const after = makeParser({ relay: "offline", lamp: "offline" }, kept);
+    after.send("z2m/bridge/state", { state: "online" });
+    after.send("z2m/bridge/info", { config: { availability: { enabled: true } } });
+    after.send("z2m/lamp/availability", { state: "offline" });
+    after.statusUpdates.length = 0;
+    after.send("z2m/bridge/devices", devices);
+
+    expect(after.statusUpdates).toEqual([{ name: "relay", status: "online" }]);
+    expect(kept.size).toBe(0);
   });
 
   it("keeps an availability offline read before the device list", () => {
