@@ -27,6 +27,12 @@ ADEO, VAV, Legrand cable outlet) is
 published under Sowel's `pilot_wire_mode` / `set_pilot_wire_mode` categories. Its values are translated both
 ways (`comfort_-1` is Sowel's `comfort_minus_1`, `comfort_-2` is `comfort_minus_2`); the others are the same.
 
+## Schneider Wiser shutter switches
+
+A Schneider S520567 sent to `position` 100 opens the shutter, then lets it come back down, and still reports 100.
+The plugin sends it `state: OPEN` instead, which leaves it open. The other positions are sent as they are, and so is
+100 when the device has Zigbee2MQTT's `invert_cover` option.
+
 ## Several Zigbee coordinators
 
 Zigbee2MQTT drives **one coordinator per instance**, so a home with several coordinators runs several
