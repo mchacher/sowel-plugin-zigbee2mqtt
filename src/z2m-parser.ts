@@ -11,6 +11,7 @@ import { Pj1203aHandler, isPj1203a } from "./pj1203a.js";
 import { EnergyCounterNormaliser, ENERGY_KEY, ENERGY_TOTAL_KEY } from "./energy-counter.js";
 import { BatteryRefresher, BATTERY_READ_PAYLOAD, DEFAULT_REFRESH_HOURS, type PowerCfgDevice } from "./battery-refresh.js";
 import { SleepyOrders, wakeSettingKeys } from "./sleepy-orders.js";
+import { SchneiderShutters } from "./schneider-shutter.js";
 
 // ============================================================
 // Z2M types
@@ -318,6 +319,8 @@ export class Zigbee2MqttParser {
   private batteryRefresh: BatteryRefresher;
   /** Orders kept for battery devices and sent again when they wake (Sowel spec 234). */
   private sleepyOrders: SleepyOrders;
+  /** Sends a full opening as OPEN to the modules that need it (sowel#1567). */
+  private readonly schneiderShutters = new SchneiderShutters();
   /** Lets new devices in, from Sowel (Sowel spec 243). */
   readonly pairing: NetworkPairing;
   /** null until bridge/info is seen; availability messages are queued meanwhile. */
@@ -368,7 +371,8 @@ export class Zigbee2MqttParser {
    * Zigbee2MQTT reports the value (Sowel spec 234): sent now, the device is
    * most likely asleep and the order lost.
    */
-  sendOrder(deviceName: string, payload: Record<string, unknown>, keepForWake: boolean): void {
+  sendOrder(deviceName: string, order: Record<string, unknown>, keepForWake: boolean): void {
+    const payload = this.schneiderShutters.translate(deviceName, order);
     this.mqttConnector.publish(`${this.baseTopic}/${deviceName}/set`, JSON.stringify(payload));
     const entries = Object.entries(payload);
     if (!keepForWake || entries.length !== 1) return;
@@ -486,6 +490,7 @@ export class Zigbee2MqttParser {
     try {
       const info = JSON.parse(payload.toString());
       this.pairing.onInfo(info);
+      this.schneiderShutters.onInfo(info);
       const enabled = availabilityEnabledFromBridgeInfo(info);
       const previous = this.availabilityEnabled;
       this.availabilityEnabled = enabled;
@@ -526,6 +531,7 @@ export class Zigbee2MqttParser {
       }
       const live = devices.filter((d) => d.type !== "Coordinator" && d.supported && !d.disabled);
       this.batteryRefresh.learn(live);
+      this.schneiderShutters.learn(live);
       this.sleepyOrders.learn(live.map((d) => ({
         friendly_name: d.friendly_name,
         power_source: d.power_source,
