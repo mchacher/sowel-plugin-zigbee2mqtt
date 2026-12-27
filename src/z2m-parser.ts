@@ -126,7 +126,7 @@ const PROPERTY_TO_CATEGORY: Record<string, DataCategory> = {
   // (drives gate open/closed state + the zone openDoors/openWindows counts).
   // Default to door; can be re-categorised to contact_window per device.
   contact: "contact_door",
-  state: "light_state",
+  state: "on_off_state",
   // color_temp is its own category: under light_brightness a bulb exposing
   // both landed two readings on the alias `brightness` (sowel#931).
   brightness: "light_brightness", color_temp: "light_color_temp",
@@ -198,15 +198,15 @@ export function inferCategory(
   exposeType?: string,
 ): DataCategory {
   if (property === "state") {
-    if (parentExposeType === "light" || parentExposeType === "switch") return "light_state";
+    if (parentExposeType === "light" || parentExposeType === "switch") return "on_off_state";
     const hasLightProperties = [...LIGHT_INDICATOR_PROPERTIES].some((p) => allProperties.has(p));
-    if (hasLightProperties) return "light_state";
+    if (hasLightProperties) return "on_off_state";
     // A top-level binary `state` (no switch grouping) is a relay/switch.
-    if (exposeType === "binary") return "light_state";
+    if (exposeType === "binary") return "on_off_state";
     return "generic";
   }
   // Endpoint-suffixed relay channel (state_l1, state_left, ...).
-  if (isRelayState(property, exposeType)) return "light_state";
+  if (isRelayState(property, exposeType)) return "on_off_state";
   if (isMotionSensitivity(property, allProperties, exposeType)) return "motion_sensitivity";
   return PROPERTY_TO_CATEGORY[property] ?? "generic";
 }
