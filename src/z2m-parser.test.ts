@@ -24,22 +24,22 @@ describe("inferCategory", () => {
   });
 
   it("resolves `state` by context", () => {
-    expect(inferCategory("state", new Set(["state"]), "switch")).toBe("light_state");
-    expect(inferCategory("state", new Set(["state", "brightness"]))).toBe("light_state");
+    expect(inferCategory("state", new Set(["state"]), "switch")).toBe("on_off_state");
+    expect(inferCategory("state", new Set(["state", "brightness"]))).toBe("on_off_state");
     expect(inferCategory("state", new Set(["state"]))).toBe("generic");
   });
 
   it("treats a top-level binary `state` as a relay (Tuya WHD02 & co.)", () => {
     // No switch grouping, no light siblings, but binary ON/OFF → relay.
-    expect(inferCategory("state", new Set(["state"]), undefined, "binary")).toBe("light_state");
+    expect(inferCategory("state", new Set(["state"]), undefined, "binary")).toBe("on_off_state");
   });
 
   it("treats endpoint-suffixed binary `state_lN` channels as relays", () => {
     expect(inferCategory("state_l1", new Set(["state_l1", "state_l2"]), undefined, "binary")).toBe(
-      "light_state",
+      "on_off_state",
     );
     expect(inferCategory("state_left", new Set(["state_left"]), undefined, "binary")).toBe(
-      "light_state",
+      "on_off_state",
     );
   });
 
@@ -638,7 +638,7 @@ describe("discovery declares the categories the core acts on (sowel#931)", () =>
       device.data.find((d: { key: string }) => d.key === key)?.category;
     expect(category("brightness")).toBe("light_brightness");
     expect(category("color_temp")).toBe("light_color_temp");
-    expect(category("state")).toBe("light_state");
+    expect(category("state")).toBe("on_off_state");
   });
 });
 
