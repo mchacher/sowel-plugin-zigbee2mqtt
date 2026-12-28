@@ -96,6 +96,10 @@ A battery Zigbee device sleeps and listens only right after it sent a message, s
 
 A motion sensor's `sensitivity` (a device that also reports `occupancy`) is published as data category `motion_sensitivity` and order category `set_motion_sensitivity` (Sowel spec 234), so the `sensor` equipment binds it and its page offers Low / Medium / High.
 
+## Water valves
+
+The `flow` of a valve is published as data category `water_flow` (Sowel spec 271, Sowel 1.110.0). Its key and its unit do not change.
+
 ## Adding a device from Sowel (2.13.0+)
 
 Sowel's "Add a device" panel lets new devices join without opening Zigbee2MQTT's own page. The plugin

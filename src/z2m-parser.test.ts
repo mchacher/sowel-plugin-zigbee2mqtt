@@ -610,6 +610,35 @@ describe("discovery declares the categories the core acts on (sowel#931)", () =>
     });
   });
 
+  it("a valve's flow is category water_flow (sowel spec 271)", () => {
+    const [device] = runDiscovery([
+      {
+        friendly_name: "arrosage",
+        ieee_address: "0xarrosage",
+        type: "EndDevice",
+        supported: true,
+        definition: {
+          model: "SWV",
+          vendor: "SONOFF",
+          exposes: [
+            {
+              type: "switch",
+              features: [
+                { type: "binary", property: "state", access: 7, value_on: "ON", value_off: "OFF" },
+              ],
+            },
+            { type: "numeric", property: "flow", access: 5, unit: "m³/h" },
+          ],
+        },
+      },
+    ]);
+
+    expect(device.data).toMatchObject([
+      { key: "state", category: "on_off_state" },
+      { key: "flow", type: "number", category: "water_flow", unit: "m³/h" },
+    ]);
+  });
+
   it("a white-spectrum bulb keeps colour temperature apart from brightness", () => {
     const [device] = runDiscovery([
       {
