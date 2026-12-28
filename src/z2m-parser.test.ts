@@ -52,20 +52,20 @@ describe("inferCategory", () => {
 
 describe("inferOrderCategory", () => {
   it("keeps existing switch/light and cover behavior", () => {
-    expect(inferOrderCategory("state", new Set(["state"]), "switch")).toBe("light_toggle");
+    expect(inferOrderCategory("state", new Set(["state"]), "switch")).toBe("toggle_power");
     expect(inferOrderCategory("state", new Set(["state"]), "cover")).toBe("shutter_move");
-    expect(inferOrderCategory("state", new Set(["state", "brightness"]))).toBe("light_toggle");
+    expect(inferOrderCategory("state", new Set(["state", "brightness"]))).toBe("toggle_power");
     expect(inferOrderCategory("state", new Set(["state"]))).toBeUndefined();
   });
 
   it("makes a top-level binary `state` an on-off command (the WHD02 fix)", () => {
-    // This is what gives the device a `light_toggle` order, which the core
+    // This is what gives the device a `toggle_power` order, which the core
     // on/off candidate rule requires to bind it to a light/switch equipment.
     expect(inferOrderCategory("state", new Set(["state"]), undefined, "binary")).toBe(
-      "light_toggle",
+      "toggle_power",
     );
     expect(inferOrderCategory("state_l1", new Set(["state_l1"]), undefined, "binary")).toBe(
-      "light_toggle",
+      "toggle_power",
     );
   });
 

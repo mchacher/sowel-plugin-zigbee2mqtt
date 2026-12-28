@@ -173,7 +173,7 @@ export function mapPowerSource(powerSource?: string): PowerSource {
  *
  * The plain-`state`-under-a-`switch`-grouping check alone misses Tuya relay
  * modules (e.g. WHD02) that expose the switch at the top level or per-endpoint
- * — those land as category `generic` with no `light_toggle` order, so they
+ * — those land as category `generic` with no `toggle_power` order, so they
  * cannot be bound to a light or switch equipment. Gating on `binary` keeps an
  * enum `state` (cover OPEN/CLOSE/STOP, appliance run/pause) out.
  */
@@ -219,15 +219,15 @@ export function inferOrderCategory(
 ): string | undefined {
   if (property === "state") {
     if (parentExposeType === "cover") return "shutter_move";
-    if (parentExposeType === "light" || parentExposeType === "switch") return "light_toggle";
+    if (parentExposeType === "light" || parentExposeType === "switch") return "toggle_power";
     const hasLightProperties = [...LIGHT_INDICATOR_PROPERTIES].some((p) => allProperties.has(p));
-    if (hasLightProperties) return "light_toggle";
+    if (hasLightProperties) return "toggle_power";
     // A top-level binary `state` (no switch grouping) is a relay on-off command.
-    if (exposeType === "binary") return "light_toggle";
+    if (exposeType === "binary") return "toggle_power";
     return undefined;
   }
   // Endpoint-suffixed relay command (state_l1, state_left, ...).
-  if (isRelayState(property, exposeType)) return "light_toggle";
+  if (isRelayState(property, exposeType)) return "toggle_power";
   if (isMotionSensitivity(property, allProperties, exposeType)) return "set_motion_sensitivity";
   return PROPERTY_TO_ORDER_CATEGORY[property];
 }

@@ -126,7 +126,7 @@ describe("pilot-wire module in the parser", () => {
 
   it("leaves the state and the other enums alone", () => {
     const order = (key: string) => device.orders.find((o: any) => o.key === key);
-    expect(order("state").category).toBe("light_toggle");
+    expect(order("state").category).toBe("toggle_power");
     expect(order("mode").enumValues).toEqual(["comfort_-1"]);
   });
 
