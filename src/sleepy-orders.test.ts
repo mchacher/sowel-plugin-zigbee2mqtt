@@ -209,14 +209,14 @@ describe("executeOrder on a battery device (spec 234)", () => {
     }
   });
 
-  it("publishes a composite order once, without keeping it", async () => {
+  it("publishes a timed order once, without keeping it", async () => {
     vi.useFakeTimers();
     try {
       const { plugin, published, state } = makePlugin();
-      await plugin.executeOrder({ sourceDeviceId: "Tuya_PIR_07" }, "x", { sensitivity: "low" });
+      await plugin.executeOrder({ sourceDeviceId: "Tuya_PIR_07" }, "sensitivity", { sensitivity: "low", on_time: 600 });
       vi.advanceTimersByTime(RESEND_GAP_MS);
       state({ sensitivity: "medium" });
-      expect(published).toHaveLength(1);
+      expect(published.map((p) => p.payload)).toEqual([JSON.stringify({ sensitivity: "low", on_time: 600 })]);
     } finally {
       vi.useRealTimers();
     }

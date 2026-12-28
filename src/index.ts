@@ -21,6 +21,7 @@ import {
   type TopicConfig,
 } from "./base-topics.js";
 import { pilotPayloadToZ2m } from "./pilot-wire.js";
+import { isTimedOrder, orderPayload } from "./order-payload.js";
 import { parseRefreshHours } from "./battery-refresh.js";
 
 // ============================================================
@@ -241,22 +242,11 @@ class Zigbee2MqttPlugin implements IntegrationPlugin {
     );
     const topic = `${baseTopic}/${deviceName}/set`;
 
-    // Composite payload support: when `value` is a plain object, publish it
-    // directly as the MQTT payload instead of wrapping under `orderKey`.
-    const isCompositeValue =
-      value !== null &&
-      typeof value === "object" &&
-      !Array.isArray(value);
-
-    const payload: Record<string, unknown> = isCompositeValue
-      ? (value as Record<string, unknown>)
-      : { [orderKey]: value };
-
-    const wire = pilotPayloadToZ2m(payload);
+    const wire = pilotPayloadToZ2m(orderPayload(orderKey, value));
     // The network's parser keeps a scalar order for a battery device and sends
     // it again when the device wakes (Sowel spec 234).
     const parser = this.parsers.get(baseTopic);
-    if (parser) parser.sendOrder(deviceName, wire, !isCompositeValue);
+    if (parser) parser.sendOrder(deviceName, wire, !isTimedOrder(orderKey, value));
     else this.mqttConnector.publish(topic, JSON.stringify(wire));
   }
 
