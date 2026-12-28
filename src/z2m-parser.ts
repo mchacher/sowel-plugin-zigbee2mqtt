@@ -135,6 +135,8 @@ const PROPERTY_TO_CATEGORY: Record<string, DataCategory> = {
   // The core's leak/smoke alarms and zone folds key on these categories;
   // under "generic" a leak sensor could never raise its alarm (sowel#931).
   water_leak: "water_leak", smoke: "smoke",
+  // Sowel spec 271: the flow of a valve, recognised by its name until then.
+  flow: "water_flow",
 };
 
 const PROPERTY_TO_ORDER_CATEGORY: Record<string, string> = {
