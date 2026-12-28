@@ -679,6 +679,35 @@ describe("data declarations carry value_on/value_off", () => {
     expect(lock.valueOff).toBe("UNLOCK");
   });
 
+  it.each(["state", "state_left"])("declares a door lock's %s as a lock, never as a relay", (property) => {
+    const [device] = runDiscovery([
+      {
+        friendly_name: "serrure",
+        ieee_address: "0xserrure",
+        type: "EndDevice",
+        supported: true,
+        definition: {
+          model: "YRD226HA2619",
+          vendor: "Yale",
+          exposes: [
+            {
+              type: "lock",
+              features: [
+                { type: "binary", property, access: 7, value_on: "LOCK", value_off: "UNLOCK" },
+              ],
+            },
+          ],
+        },
+      },
+    ]);
+
+    const state = device.data.find((d: { key: string }) => d.key === property);
+    const order = device.orders.find((o: { key: string }) => o.key === property);
+    expect(state.category).toBe("lock_state");
+    expect(state.valueOn).toBe("LOCK");
+    expect(order.category).toBeUndefined();
+  });
+
   it("leaves a binary expose without declared literals untouched", () => {
     const [device] = runDiscovery([
       {
