@@ -191,12 +191,21 @@ function isMotionSensitivity(property: string, allProperties: Set<string>, expos
   return property === "sensitivity" && exposeType === "enum" && allProperties.has("occupancy");
 }
 
+/**
+ * A lock's own `state` is a binary too (LOCK / UNLOCK), under a `lock` grouping.
+ * It is not a relay: declared as one, "off" would unlock the door.
+ */
+function isLockState(property: string, parentExposeType?: string): boolean {
+  return parentExposeType === "lock" && RELAY_STATE_PROPERTY.test(property);
+}
+
 export function inferCategory(
   property: string,
   allProperties: Set<string>,
   parentExposeType?: string,
   exposeType?: string,
 ): DataCategory {
+  if (isLockState(property, parentExposeType)) return "lock_state";
   if (property === "state") {
     if (parentExposeType === "light" || parentExposeType === "switch") return "on_off_state";
     const hasLightProperties = [...LIGHT_INDICATOR_PROPERTIES].some((p) => allProperties.has(p));
@@ -217,6 +226,8 @@ export function inferOrderCategory(
   parentExposeType?: string,
   exposeType?: string,
 ): string | undefined {
+  // Sowel has no lock order: without a category, it is no longer an on/off candidate.
+  if (isLockState(property, parentExposeType)) return undefined;
   if (property === "state") {
     if (parentExposeType === "cover") return "shutter_move";
     if (parentExposeType === "light" || parentExposeType === "switch") return "toggle_power";
